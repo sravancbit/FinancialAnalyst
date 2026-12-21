@@ -26,7 +26,6 @@ const state = {
   categories: [],      // [{ name, label }] from the server
   firstDateInput: '',  // limits for the date picker (the budget year)
   lastDateInput: '',
-  geminiListens: false, // true when the server has a Gemini key: the 🎤 records and Gemini transcribes
   cards: [],
   nextKey: 1,
 };
@@ -61,7 +60,6 @@ function startApp() {
     state.categories = data.categories;
     state.firstDateInput = data.firstDateInput;
     state.lastDateInput = data.lastDateInput;
-    state.geminiListens = Boolean(data.geminiListens);
     $('check').disabled = false;
     // Hand edits found in the sheet (shown to both users - owner, 21-Dec-2026).
     if (data.syncMessage) showBanner(data.syncMessage, ''); else hideBanner();
@@ -163,29 +161,23 @@ function hideBanner() {
 }
 
 // ---------------------------------------------------------------------------
-// Voice (owner, 21-Dec-2026). The 🎤 button:
-//   - "Gemini listens" when the server has a Gemini key: records a short clip (voice.js), Gemini writes it down.
-//     Much better with Indian accents and noise. Recording stops by itself after a pause, or tap ■ Stop.
-//   - otherwise the phone's own speech recognition, English (India).
-// Either way the text then goes into the box and is checked straight away.
+// Voice (owner, 21-Dec-2026): the 🎤 uses the phone's own speech recognition, English (India) model.
+// (A "Gemini listens" version was tried and dropped: Gemini is kept only as the category fallback, free tier.)
+// The text goes into the box and is checked straight away.
 // ---------------------------------------------------------------------------
 
-const micState = { recorder: null, phoneRecognition: null, busy: false };
+const micState = { phoneRecognition: null };
 
 function setUpMic() {
-  const canRecord = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   const PhoneRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!canRecord && !PhoneRecognition) return; // keep the keyboard tip only
+  if (!PhoneRecognition) return; // keep the keyboard tip only
   $('mic').classList.remove('hidden');
   $('micTip').textContent = 'Tap 🎤 Speak, say the expense, then pause - or type.';
 
   $('mic').addEventListener('click', function () {
-    if (micState.busy) return;                                            // still writing down the last clip
-    if (micState.recorder) { micState.recorder.stop(); return; }          // tap again = stop now
-    if (micState.phoneRecognition) { micState.phoneRecognition.stop(); return; }
+    if (micState.phoneRecognition) { micState.phoneRecognition.stop(); return; } // tap again = stop now
     stopAutoCheck();
-    if (state.geminiListens && canRecord) listenWithGemini();
-    else if (PhoneRecognition) listenWithPhone(PhoneRecognition);
+    listenWithPhone(PhoneRecognition);
   });
 }
 
@@ -194,38 +186,7 @@ function setMicButton(text, listening) {
   $('mic').classList.toggle('listening', listening);
 }
 
-/** Records a clip and asks Gemini (through the API) what was said. */
-function listenWithGemini() {
-  setMicButton('■ Stop (listening…)', true);
-  recordVoice(function (clip) {
-    micState.recorder = null;
-    if (!clip) { setMicButton('🎤 Speak', false); showBanner('Did not hear anything - tap 🎤 and try again.', ''); return; }
-    micState.busy = true;
-    setMicButton('Writing it down…', false);
-    callServer('transcribeSpeech', [clip], function (answer) {
-      micState.busy = false;
-      setMicButton('🎤 Speak', false);
-      if (!answer.text) { showBanner('Could not make out what was said - please try again.', ''); return; }
-      $('sentence').value = answer.text;
-      checkSentence();
-    }, function (problem) {
-      micState.busy = false;
-      setMicButton('🎤 Speak', false);
-      // Gemini's daily limit used up (to stay free) or not set up: use the phone's own speech from now on.
-      if (/daily limit|not set up/.test(problem.message)) {
-        state.geminiListens = false;
-        showBanner(problem.message + ' Tap 🎤 again to use the phone\'s own speech recognition.', '');
-      }
-    });
-  }).then(function (recorder) {
-    micState.recorder = recorder;
-  }).catch(function () {
-    setMicButton('🎤 Speak', false);
-    showBanner('The microphone is not allowed for this page. On iPhone: Settings → Safari → Microphone → Allow.', 'bad');
-  });
-}
-
-/** The phone's own speech recognition (used when Gemini is not set up). */
+/** The phone's own speech recognition. */
 function listenWithPhone(PhoneRecognition) {
   let heard = '';
   const recognition = new PhoneRecognition();
