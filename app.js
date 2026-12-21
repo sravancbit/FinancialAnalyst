@@ -11,7 +11,7 @@
  * The page keeps a list of cards, NEWEST FIRST (owner, 21-Dec-2026). Each card is:
  *   { key, expense, mode, replaces, status, editing, summary, savedId, number, of }
  *     expense  - the expense from the server (amount, currency, category, date, ...)
- *     mode     - 'new' (from what was said) or 'edit' (a recent entry being changed)
+ *     mode     - 'new' (from what was said) or 'edit' (an entry from the Entries tab being changed)
  *     replaces - for 'edit': the ID of the entry being changed
  *     status   - 'open' | 'busy' | 'saved'
  *     editing  - null | 'amount' | 'date'  (which small editor is open)
@@ -39,14 +39,14 @@ const SESSION_STORAGE_KEY = 'expenseTrackerSession';
 // Actions that only READ or work something out (nothing is saved), so they can safely be sent again
 // when the connection drops - e.g. right after Siri hands over to Safari. Saves are never re-sent
 // automatically, so an expense can never be logged twice.
-const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'entryAsCard', 'listUndoableEntries',
+const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'entryAsCard', 'listEntriesForDay',
   'getSettings', 'listEntriesForCleanup'];
 const RETRY_WAIT_SECONDS = [1, 3]; // wait 1 s, then 3 s, before giving up
 // A request with no answer by then counts as failed. Changes get longer: undoing many entries at once takes time.
 const READ_TIMEOUT_SECONDS = 30;
 const SAVE_TIMEOUT_SECONDS = 120;
 // Actions that change something: sent with keepalive so they finish even if the app is closed straight away.
-const SAVING_ACTIONS = ['saveFromPage', 'saveEditFromPage', 'undoEntry', 'undoEntriesForCleanup',
+const SAVING_ACTIONS = ['saveFromPage', 'saveEditFromPage', 'removeEntry', 'undoEntriesForCleanup',
   'changeDefaultCurrency', 'deleteCurrencyChange', 'syncHandEditsNow', 'signOut'];
 const SPEECH_LANGUAGE = 'en-IN'; // English (India) speech model - better for Indian accents (owner, 21-Dec-2026)
 const sentenceFromLink = new URLSearchParams(window.location.search).get('say') || '';
@@ -125,7 +125,6 @@ function signOut() {
   const session = readSession();
   localStorage.removeItem(SESSION_STORAGE_KEY);
   if (session) postToApi({ action: 'signOut', sessionToken: session.sessionToken });
-  $('settingsPanel').classList.add('hidden');
   showSignIn();
 }
 
@@ -187,18 +186,13 @@ function callServer(action, args, onSuccess, onFailure, attempt) {
 // Messages
 // ---------------------------------------------------------------------------
 
-// Every place a message is shown: the main screen and the two panels (so it is seen whichever is open).
-const BANNER_IDS = ['banner', 'recentMessage', 'settingsMessage'];
-
-/** kind: '' (neutral), 'good' or 'bad'. Shown on the main screen, and also in the Recent / Settings panel. */
+/** kind: '' (neutral), 'good' or 'bad'. One banner under the header, seen on every tab. */
 function showBanner(text, kind) {
-  BANNER_IDS.forEach(function (id) {
-    $(id).textContent = text;
-    $(id).className = 'banner' + (kind ? ' ' + kind : '');
-  });
+  $('banner').textContent = text;
+  $('banner').className = 'banner' + (kind ? ' ' + kind : '');
 }
 function hideBanner() {
-  BANNER_IDS.forEach(function (id) { $(id).className = 'banner hidden'; });
+  $('banner').className = 'banner hidden';
 }
 
 // ---------------------------------------------------------------------------
@@ -356,7 +350,7 @@ function draw() {
 
 /**
  * The bar at the top: "1 of 3 confirmed · 2 to confirm" with Confirm all (owner, 21-Dec-2026).
- * Counts the cards from what was said (not errors, not a recent entry being edited).
+ * Counts the cards from what was said (not errors, not an entry being edited).
  */
 function drawProgress() {
   const counted = state.cards.filter(function (card) { return card.mode === 'new' && !card.expense.error; });
@@ -463,7 +457,7 @@ function drawCard(card) {
 }
 
 /**
- * Top-right corner: Confirm + Retry (Save + Cancel when editing a recent entry), and under them
+ * Top-right corner: Confirm + Retry (Save + Cancel when editing an entry), and under them
  * the "✎ Amount" and "✎ Date" buttons.
  */
 function drawTopButtons(card) {
@@ -599,60 +593,120 @@ function confirmAll() {
 }
 
 // ---------------------------------------------------------------------------
-// Recent entries panel: Edit (opens the entry as a card) and Undo (two taps: Undo -> Confirm undo)
+// Tabs (Step 8.4): ➕ Add · 📋 Entries · ⚙ Settings, chosen from the bar at the bottom.
 // ---------------------------------------------------------------------------
 
-function openRecent() {
-  $('recentPanel').classList.remove('hidden');
-  loadRecent();
-}
+const TABS = { add: 'addView', entries: 'entriesView', settings: 'settingsView' };
+const TAB_BUTTONS = { add: 'tabAdd', entries: 'tabEntries', settings: 'tabSettings' };
 
-/** Loads the list. The old list stays on screen until the new one arrives (no "Loading…" flicker after an undo). */
-function loadRecent() {
-  if (!$('recentList').children.length) $('recentList').textContent = 'Loading…';
-  callServer('listUndoableEntries', [], drawRecent);
-}
-
-function drawRecent(entries) {
-  const list = $('recentList');
-  list.innerHTML = '';
-  if (!entries.length) { list.appendChild(make('p', 'tip', 'No entries yet.')); return; }
-
-  entries.forEach(function (entry) {
-    const box = make('div', 'entry');
-    box.appendChild(make('div', 'entryMain', money(entry.sgdAmount) + ' · ' + labelOf(entry.category)));
-    box.appendChild(make('div', 'entryDetail', entry.expenseDate + ' · ' + (entry.note || '')));
-    box.appendChild(make('div', 'entryDetail', 'by ' + entry.loggedBy + ' · ' + entry.source + ' · ' + entry.id));
-
-    const buttons = make('div', 'entryButtons');
-    buttons.appendChild(makeButton('Edit', 'secondary small', function () { editEntry(entry.id); }));
-    const undo = makeButton('Undo', 'danger small', function () {
-      if (!undo.classList.contains('confirming')) {
-        undo.classList.add('confirming');
-        undo.textContent = 'Confirm undo';
-        return;
-      }
-      // Shown as undone straight away; the server finishes it even if the app is closed (keepalive).
-      undo.disabled = true;
-      undo.textContent = 'Undoing…';
-      box.classList.add('fading');
-      callServer('undoEntry', [entry.id], function (result) {
-        box.remove();
-        showBanner('Undone: ' + money(entry.sgdAmount) + ' ' + labelOf(entry.category) + ' (' + entry.id + ')' +
-          (result.logOnly ? ' - the amount had already been removed from the sheet, so only the Log was updated.' : ''), 'good');
-        loadRecent(); // fills the list back up to 10
-      }, function () { box.classList.remove('fading'); undo.disabled = false; undo.textContent = 'Undo'; undo.classList.remove('confirming'); });
-    });
-    buttons.appendChild(undo);
-    box.appendChild(buttons);
-    list.appendChild(box);
+/** Shows one tab; Entries and Settings load fresh data each time they are opened. */
+function showTab(name) {
+  Object.keys(TABS).forEach(function (tab) {
+    $(TABS[tab]).classList.toggle('hidden', tab !== name);
+    $(TAB_BUTTONS[tab]).classList.toggle('chosen', tab === name);
   });
+  hideBanner();
+  window.scrollTo(0, 0);
+  if (name === 'entries') loadDay(entriesState.day || todayInput());
+  if (name === 'settings') loadSettings();
 }
 
-/** Opens a recent entry as a card at the top of the screen, to change its category, amount or date. */
+// ---------------------------------------------------------------------------
+// 📋 Entries tab (Step 8.4, owner 21-Dec-2026): the entries ADDED on one day (not their expense date),
+// both users', newest first. Each shows amount · category · added by · expense date, with Edit and
+// Remove always visible; tapping the entry shows the rest (note, what was said, …). Any day can be chosen.
+// ---------------------------------------------------------------------------
+
+const entriesState = { day: '', open: {} }; // day: 'yyyy-MM-dd'; open: { id: true } for expanded entries
+
+/** Today on this phone as 'yyyy-MM-dd'. */
+function todayInput() {
+  const now = new Date();
+  return now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+}
+
+/** The day 'yyyy-MM-dd' moved by `days` (−1 = the day before). */
+function shiftDay(day, days) {
+  const date = new Date(day + 'T12:00');
+  date.setDate(date.getDate() + days);
+  return date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0') + '-' + String(date.getDate()).padStart(2, '0');
+}
+
+function loadDay(day) {
+  if (!day) return;
+  if (day !== entriesState.day) entriesState.open = {};
+  entriesState.day = day;
+  $('dayInput').value = day;
+  $('dayInput').max = todayInput();
+  $('dayNext').disabled = day >= todayInput();
+  $('dayToday').classList.toggle('hidden', day === todayInput());
+  $('dayTotal').textContent = 'Loading…';
+  callServer('listEntriesForDay', [day], drawDay, function () { $('dayTotal').textContent = ''; });
+}
+
+function drawDay(answer) {
+  if (answer.day !== entriesState.day) return; // an older answer arriving after the user moved on
+  const count = answer.entries.length;
+  $('dayTotal').textContent = count ? count + ' entr' + (count === 1 ? 'y' : 'ies') + ' added · ' + money(answer.total) : 'Nothing added on this day.';
+  const list = $('entriesList');
+  list.innerHTML = '';
+  answer.entries.forEach(function (entry) { list.appendChild(entryBox(entry)); });
+}
+
+/** One entry: summary + Edit / Remove on top; details below when tapped. */
+function entryBox(entry) {
+  const box = make('div', 'entry');
+  const top = make('div', 'entryTop');
+
+  const text = make('div', 'entryText');
+  text.appendChild(make('div', 'entryMain', money(entry.sgdAmount) + ' · ' + labelOf(entry.category)));
+  text.appendChild(make('div', 'entryDetail', 'by ' + entry.loggedBy + ' · expense ' + entry.expenseDate));
+  text.addEventListener('click', function () {
+    if (entriesState.open[entry.id]) delete entriesState.open[entry.id]; else entriesState.open[entry.id] = true;
+    more.classList.toggle('hidden', !entriesState.open[entry.id]);
+  });
+
+  const side = make('div', 'entrySide');
+  side.appendChild(makeButton('Edit', 'secondary small', function () { editEntry(entry.id); }));
+  const remove = makeButton('Remove', 'danger small', function () {
+    if (!remove.classList.contains('confirming')) {
+      remove.classList.add('confirming');
+      remove.textContent = 'Confirm remove';
+      return;
+    }
+    // Shown as removed straight away; the server finishes it even if the app is closed (keepalive).
+    remove.disabled = true;
+    remove.textContent = 'Removing…';
+    box.classList.add('fading');
+    callServer('removeEntry', [entry.id], function (result) {
+      showBanner('Removed: ' + money(entry.sgdAmount) + ' ' + labelOf(entry.category) + ' (' + entry.id + ')' +
+        (result.logOnly ? ' - the amount had already been removed from the sheet, so only the Log was updated.' : ''), 'good');
+      loadDay(entriesState.day);
+    }, function () { box.classList.remove('fading'); remove.disabled = false; remove.textContent = 'Remove'; remove.classList.remove('confirming'); });
+  });
+  side.appendChild(remove);
+
+  top.appendChild(text);
+  top.appendChild(side);
+  box.appendChild(top);
+
+  // Details, shown when the entry is tapped.
+  const more = make('div', 'entryMore' + (entriesState.open[entry.id] ? '' : ' hidden'));
+  const detail = function (label, value) { if (value) more.appendChild(make('div', 'entryDetail', label + ': ' + value)); };
+  detail('Note', entry.note);
+  detail('Said', entry.rawText);
+  detail('Amount said', entry.original);
+  detail('Category because', entry.categoryReason);
+  detail('Added', entry.addedAt + (entry.source !== 'App' ? ' (' + entry.source + ')' : ''));
+  detail('Entry', entry.id);
+  box.appendChild(more);
+  return box;
+}
+
+/** Opens an entry as a card on the Add tab, to change its category, amount or date (Save / Cancel). */
 function editEntry(id) {
   callServer('entryAsCard', [id], function (expense) {
-    $('recentPanel').classList.add('hidden');
+    showTab('add');
     const waiting = state.cards.filter(function (card) { return card.status !== 'saved'; });
     state.cards = [makeCard(expense, 'edit', id, 1, 1)].concat(waiting);
     draw();
@@ -661,12 +715,10 @@ function editEntry(id) {
 }
 
 // ---------------------------------------------------------------------------
-// Settings panel (⚙) - Step 8.2. Each setting is its own section in index.html; add new ones the same way.
+// ⚙ Settings tab - Step 8.2. Each setting is its own section in index.html; add new ones the same way.
 // ---------------------------------------------------------------------------
 
-function openSettings() {
-  $('settingsPanel').classList.remove('hidden');
-  $('settingsMessage').className = 'banner hidden';
+function loadSettings() {
   $('currentCurrency').textContent = '…';
   callServer('getSettings', [], drawSettings);
 }
@@ -818,9 +870,9 @@ function undoTicked() {
     const problems = result.problems.map(function (p) { return p.id + ': ' + p.error; }).join(' ');
     showBanner('Undone ' + result.undone.length + ' of ' + ids.length + ' entries.' + (problems ? ' Not undone - ' + problems : ''),
       problems ? 'bad' : 'good');
-    $('settingsMessage').scrollIntoView({ block: 'start', behavior: 'smooth' }); // the result is at the top of Settings
+    window.scrollTo(0, 0); // the result is in the banner at the top
     loadCleanup();
-  }, function () { drawCleanup(); $('settingsMessage').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
+  }, function () { drawCleanup(); window.scrollTo(0, 0); });
 }
 
 // ---------------------------------------------------------------------------
@@ -832,11 +884,14 @@ function startPage() {
   $('sayForm').addEventListener('submit', function (event) { event.preventDefault(); checkSentence(); });
   $('signOut').addEventListener('click', function (event) { event.preventDefault(); signOut(); });
   $('sentence').addEventListener('input', startAutoCheck);
-  $('openRecent').addEventListener('click', openRecent);
-  $('closeRecent').addEventListener('click', function () { $('recentPanel').classList.add('hidden'); });
   $('confirmAll').addEventListener('click', confirmAll);
-  $('openSettings').addEventListener('click', openSettings);
-  $('closeSettings').addEventListener('click', function () { $('settingsPanel').classList.add('hidden'); });
+  $('tabAdd').addEventListener('click', function () { showTab('add'); });
+  $('tabEntries').addEventListener('click', function () { showTab('entries'); });
+  $('tabSettings').addEventListener('click', function () { showTab('settings'); });
+  $('dayBack').addEventListener('click', function () { loadDay(shiftDay(entriesState.day, -1)); });
+  $('dayNext').addEventListener('click', function () { loadDay(shiftDay(entriesState.day, 1)); });
+  $('dayToday').addEventListener('click', function () { loadDay(todayInput()); });
+  $('dayInput').addEventListener('change', function () { loadDay($('dayInput').value); });
   $('saveCurrency').addEventListener('click', changeCurrency);
   $('newCurrency').addEventListener('change', resetCurrencyConfirm);
   $('currencyFrom').addEventListener('change', resetCurrencyConfirm);

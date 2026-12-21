@@ -8,12 +8,13 @@
 
   Screens:
     - Sign in with Google (first time on a phone, then every 30 days)
-    - The app, one screen (owner, 21-Dec-2026):
-        header with the signed-in name, "↶ Undo" (Recent entries panel: last 10 entries with Edit / Undo)
-        and ⚙ (Settings panel: default currency, Gemini use today, sync hand edits, sign out - Step 8.2)
-        a progress bar that stays at the top while expenses wait: "1 of 3 confirmed · 2 to confirm" + Confirm all
-        the text box + 🎤; what is typed or said is checked automatically 3 seconds after it stops changing
-        the cards, NEWEST FIRST, laid out so the first card's Confirm is visible without scrolling
+    - The app: a header (title + signed-in name), one message banner, and THREE TABS chosen from the tab bar
+      fixed at the bottom (owner, 21-Dec-2026, Step 8.4):
+        ➕ Add      a progress bar that stays at the top while expenses wait ("1 of 3 confirmed" + Confirm all),
+                   the text box + 🎤 (checked automatically 3 s after it stops changing), the cards NEWEST FIRST
+        📋 Entries entries ADDED on a chosen day (‹ day ›, or pick a date), each with Edit / Remove;
+                   tap an entry to see its note, what was said, etc.  (replaced the "Undo recent" panel)
+        ⚙ Settings default currency, Gemini use today, sync hand edits, sign out, test clean-up (Steps 8.2/8.3)
 -->
 <html lang="en">
 <head>
@@ -27,7 +28,7 @@
   <title>Expenses</title>
   <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
        one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
-  <link rel="stylesheet" href="app.css?v=2026-12-21d">
+  <link rel="stylesheet" href="app.css?v=2026-12-21e">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -52,54 +53,48 @@
   <!-- The app -->
   <div id="app" class="hidden">
     <header>
-      <div>
-        <h1>Expenses</h1>
-        <div class="who" id="who"></div>
-      </div>
-      <div class="headerRight">
-        <button id="openRecent" class="secondary topButton" type="button">↶ Undo</button>
-        <button id="openSettings" class="secondary topButton" type="button" aria-label="Settings">⚙</button>
-      </div>
+      <h1>Expenses</h1>
+      <div class="who" id="who"></div>
     </header>
 
-    <!-- Stays at the top of the screen while there are expenses to confirm. -->
-    <div id="progress" class="progress hidden">
-      <span id="progressText"></span>
-      <button id="confirmAll" class="primary small" type="button">Confirm all</button>
-    </div>
-
-    <!-- Messages: hand edits found on open, errors. -->
+    <!-- Messages for every tab: hand edits found on open, results, errors. -->
     <div id="banner" class="banner hidden"></div>
 
-    <form id="sayForm" autocomplete="off">
-      <textarea id="sentence" rows="2" placeholder="Type, or tap the keyboard 🎤 - e.g. dinner 45 and grab 12 yesterday"></textarea>
-      <div class="inputButtons">
-        <button id="mic" class="secondary hidden" type="button">🎤 Speak</button>
-        <button id="check" class="primary" type="submit">Check now</button>
+    <!-- ➕ Add tab -->
+    <div id="addView" class="view">
+      <!-- Stays at the top of the screen while there are expenses to confirm. -->
+      <div id="progress" class="progress hidden">
+        <span id="progressText"></span>
+        <button id="confirmAll" class="primary small" type="button">Confirm all</button>
       </div>
-    </form>
 
-    <div id="cards"></div>
+      <form id="sayForm" autocomplete="off">
+        <textarea id="sentence" rows="2" placeholder="Type, or tap the keyboard 🎤 - e.g. dinner 45 and grab 12 yesterday"></textarea>
+        <div class="inputButtons">
+          <button id="mic" class="secondary hidden" type="button">🎤 Speak</button>
+          <button id="check" class="primary" type="submit">Check now</button>
+        </div>
+      </form>
 
-    <!-- Recent entries panel (opened by "↶ Undo"), covers the screen. -->
-    <div id="recentPanel" class="panel hidden">
-      <div class="panelHeader">
-        <h2>Recent entries</h2>
-        <button id="closeRecent" class="secondary small" type="button">Close</button>
-      </div>
-      <p class="tip">Last 10 entries, anyone's, newest first.</p>
-      <div id="recentMessage" class="banner hidden"></div>
-      <div id="recentList"></div>
+      <div id="cards"></div>
     </div>
 
-    <!-- Settings panel (opened by ⚙), covers the screen. Step 8.2; more settings can be added as new sections. -->
-    <div id="settingsPanel" class="panel hidden">
-      <div class="panelHeader">
-        <h2>Settings</h2>
-        <button id="closeSettings" class="secondary small" type="button">Close</button>
+    <!-- 📋 Entries tab (Step 8.4): the entries ADDED on one day; tap the date to pick any day from a calendar. -->
+    <div id="entriesView" class="view hidden">
+      <div class="dayPicker">
+        <button id="dayBack" class="secondary topButton" type="button" aria-label="Previous day">‹</button>
+        <input id="dayInput" type="date">
+        <button id="dayNext" class="secondary topButton" type="button" aria-label="Next day">›</button>
       </div>
-      <div id="settingsMessage" class="banner hidden"></div>
+      <div class="settingRow dayInfo">
+        <span id="dayTotal" class="tip"></span>
+        <button id="dayToday" class="secondary small hidden" type="button">Today</button>
+      </div>
+      <div id="entriesList"></div>
+    </div>
 
+    <!-- ⚙ Settings tab (Steps 8.2/8.3). More settings can be added as new sections. -->
+    <div id="settingsView" class="view hidden">
       <section class="setting">
         <h3>Default currency</h3>
         <p class="tip">Used when no currency is said. "Dollars" always means SGD. The Track tab stays in SGD.
@@ -149,9 +144,16 @@
         </div>
       </section>
     </div>
+
+    <!-- The tab bar, fixed at the bottom of the screen -->
+    <nav class="tabBar">
+      <button id="tabAdd" class="tab chosen" type="button">➕<span>Add</span></button>
+      <button id="tabEntries" class="tab" type="button">📋<span>Entries</span></button>
+      <button id="tabSettings" class="tab" type="button">⚙<span>Settings</span></button>
+    </nav>
   </div>
 
-  <script src="config.js?v=2026-12-21d"></script>
-  <script src="app.js?v=2026-12-21d"></script>
+  <script src="config.js?v=2026-12-21e"></script>
+  <script src="app.js?v=2026-12-21e"></script>
 </body>
 </html>
