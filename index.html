@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<!--
+  index.html - the phone page (Step 6), hosted on GitHub Pages: https://sravancbit.github.io/FinancialAnalyst/
+  Layout only:
+    config.js  where the API is, and the Google sign-in client ID
+    app.css    how it looks (compact, follows the phone's light / dark mode)
+    app.js     what it does (sign-in, mic, cards, talks to the Apps Script API)
+
+  Screens:
+    - Sign in with Google (first time on a phone, then every 30 days)
+    - The app, one screen (owner, 21-Dec-2026):
+        header with the signed-in name, "Undo recent" (Recent entries panel: last 10 entries with Edit / Undo)
+        a progress bar that stays at the top while expenses wait: "1 of 3 confirmed · 2 to confirm" + Confirm all
+        the text box + 🎤; what is typed or said is checked automatically 3 seconds after it stops changing
+        the cards, NEWEST FIRST, laid out so the first card's Confirm is visible without scrolling
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Saved to the iPhone home screen, it opens full screen like an app. -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Expenses">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Expenses</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <!-- Sign in -->
+  <div id="signInScreen" class="signIn hidden">
+    <h1>Expenses</h1>
+    <p>Sign in with the Google account that is on the budget sheet's Users list.</p>
+    <div id="googleButton"></div>
+    <p id="signInMessage"></p>
+  </div>
+
+  <!-- The app -->
+  <div id="app" class="hidden">
+    <header>
+      <div>
+        <h1>Expenses</h1>
+        <div class="who"><span id="who"></span> · <a href="#" id="signOut">sign out</a></div>
+      </div>
+      <button id="openRecent" class="secondary small" type="button">↶ Undo recent</button>
+    </header>
+
+    <!-- Stays at the top of the screen while there are expenses to confirm. -->
+    <div id="progress" class="progress hidden">
+      <span id="progressText"></span>
+      <button id="confirmAll" class="primary small" type="button">Confirm all</button>
+    </div>
+
+    <!-- Messages: hand edits found on open, errors. -->
+    <div id="banner" class="banner hidden"></div>
+
+    <form id="sayForm" autocomplete="off">
+      <textarea id="sentence" rows="2" placeholder="e.g. dinner 45 and grab 12 yesterday"></textarea>
+      <div class="inputButtons">
+        <button id="mic" class="secondary hidden" type="button">🎤 Speak</button>
+        <button id="check" class="primary" type="submit">Check now</button>
+      </div>
+      <p id="micTip" class="tip">Tip: tap the 🎤 on your keyboard to speak.</p>
+    </form>
+
+    <div id="cards"></div>
+
+    <!-- Recent entries panel (opened by "Undo recent"), covers the screen. -->
+    <div id="recentPanel" class="panel hidden">
+      <div class="panelHeader">
+        <h2>Recent entries</h2>
+        <button id="closeRecent" class="secondary small" type="button">Close</button>
+      </div>
+      <p class="tip">Last 10 entries, anyone's, newest first.</p>
+      <div id="recentList"></div>
+    </div>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

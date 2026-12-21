@@ -1,0 +1,116 @@
+/*
+ * app.css - how the phone page looks (owner, 21-Dec-2026: simple, follows light / dark mode, compact enough
+ * that the first card's Confirm button is visible without scrolling).
+ * Colours are set once as variables at the top; the dark-mode block only swaps those variables.
+ */
+:root {
+  --background: #f6f7f9;
+  --card: #ffffff;
+  --text: #1f2328;
+  --muted: #656d76;
+  --line: #d0d7de;
+  --accent: #1a73e8;      /* Confirm, selected category */
+  --accent-text: #ffffff;
+  --good: #188038;        /* saved */
+  --bad: #d93025;         /* errors, undo */
+  --warn: #b06000;        /* "check the amount", "pick a category" */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0d1117;
+    --card: #161b22;
+    --text: #e6edf3;
+    --muted: #8d96a0;
+    --line: #30363d;
+    --accent: #4c8dff;
+    --good: #3fb950;
+    --bad: #ff7b72;
+    --warn: #d29922;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 8px 10px 40px; background: var(--background); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; font-size: 15px;
+}
+.hidden { display: none !important; }
+
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+h1 { font-size: 19px; margin: 0; }
+h2 { font-size: 17px; margin: 0; }
+
+/* Progress bar: sticks to the top while there are expenses to confirm */
+.progress {
+  position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  background: var(--accent); color: var(--accent-text); border-radius: 10px; padding: 7px 10px; margin-bottom: 6px;
+  font-weight: 600; font-size: 14px;
+}
+.progress .primary { background: var(--accent-text); color: var(--accent); }
+.progress.done { background: var(--good); }
+
+.banner { border-radius: 10px; padding: 7px 10px; margin-bottom: 6px; background: var(--card); border: 1px solid var(--line); font-size: 14px; }
+.banner.good { border-color: var(--good); color: var(--good); }
+.banner.bad  { border-color: var(--bad);  color: var(--bad); }
+
+/* Text box, mic, Check */
+textarea {
+  width: 100%; font-size: 16px; /* 16px stops the iPhone zooming in */ padding: 8px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text); resize: none;
+}
+.inputButtons { display: flex; gap: 6px; margin-top: 6px; }
+.inputButtons button { flex: 1; }
+#mic.listening { background: var(--bad); color: #fff; border-color: var(--bad); }
+.tip { color: var(--muted); font-size: 12px; margin: 4px 2px; }
+
+/* Buttons */
+button { font-size: 15px; cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: default; }
+.primary { background: var(--accent); color: var(--accent-text); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 14px; font-weight: 600; }
+.secondary { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.danger { background: var(--card); color: var(--bad); border: 1px solid var(--bad); border-radius: 10px; padding: 10px 14px; }
+.danger.confirming { background: var(--bad); color: #fff; }
+.small { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+
+/* Expense cards - compact: amount, category and Confirm on the first lines */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin-top: 8px; }
+.card.saved { border-color: var(--good); padding: 7px 10px; }
+.card.error { border-color: var(--bad); }
+.cardTop { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.cardTitle { font-size: 12px; color: var(--muted); }
+.amount { font-size: 22px; font-weight: 700; line-height: 1.2; }
+.category { font-weight: 600; }
+.corner { display: flex; flex-direction: column; gap: 5px; align-items: stretch; flex-shrink: 0; }
+.topButtons { display: flex; gap: 6px; }
+.topButtons button { flex: 1; }
+.details { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.warning { margin-top: 4px; color: var(--warn); font-size: 13px; }
+.problem { margin-top: 4px; color: var(--bad); font-size: 14px; }
+.success { color: var(--good); font-weight: 600; font-size: 14px; }
+
+/* Change amount / date */
+.editor { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
+.editor input { flex: 1; min-width: 140px; font-size: 16px; padding: 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--background); color: var(--text); }
+
+/* Category buttons: all wrapped, no scrolling; the chosen one highlighted */
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.tag { border: 1px solid var(--line); background: var(--background); color: var(--text); border-radius: 14px; padding: 4px 8px; font-size: 13px; }
+.tag.chosen { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.pick { color: var(--warn); font-weight: 600; }
+
+/* Recent entries panel */
+.panel { position: fixed; inset: 0; z-index: 10; background: var(--background); overflow-y: auto; padding: 10px; }
+.panelHeader { display: flex; justify-content: space-between; align-items: center; }
+.entry { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin-bottom: 7px; }
+.entryMain { font-weight: 600; }
+.entryDetail { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.entryButtons { display: flex; gap: 8px; margin-top: 6px; }
+
+/* Sign-in screen and the signed-in name */
+.signIn { text-align: center; margin-top: 30vh; }
+.signIn p { color: var(--muted); }
+#googleButton { display: inline-block; margin-top: 12px; }
+.who { color: var(--muted); font-size: 12px; }
+.headerRight { display: flex; gap: 6px; align-items: center; }
+/* Room for the iPhone notch / home bar when opened from the home screen */
+body { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(40px, env(safe-area-inset-bottom)); }

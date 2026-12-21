@@ -1,0 +1,563 @@
+/**
+ * app.js - what the phone page does (web/ folder, hosted on GitHub Pages). Plain JavaScript, no libraries.
+ *
+ * Talks to the Apps Script API (apps-script/Api.js) at CONFIG.apiUrl (config.js) with fetch().
+ * Sign-in: "Sign in with Google" -> the Google token is checked by the API once -> the API gives back its own
+ * session token, kept on this phone (localStorage) for 30 days, sent with every request.
+ *
+ * Opening the page with ?say=dinner%2045 fills in and checks that sentence straight away
+ * (used by the iPhone Shortcut "Log expense": Siri listens, then opens this page).
+ *
+ * The page keeps a list of cards, NEWEST FIRST (owner, 21-Dec-2026). Each card is:
+ *   { key, expense, mode, replaces, status, editing, summary, savedId, number, of }
+ *     expense  - the expense from the server (amount, currency, category, date, ...)
+ *     mode     - 'new' (from what was said) or 'edit' (a recent entry being changed)
+ *     replaces - for 'edit': the ID of the entry being changed
+ *     status   - 'open' | 'busy' | 'saved'
+ *     editing  - null | 'amount' | 'date'  (which small editor is open)
+ *     number, of - "Expense 2 of 3" within one sentence
+ * Every change calls draw(), which redraws the progress bar and all cards from this list.
+ */
+
+// ---------------------------------------------------------------------------
+// Page state
+// ---------------------------------------------------------------------------
+const state = {
+  categories: [],      // [{ name, label }] from the server
+  firstDateInput: '',  // limits for the date picker (the budget year)
+  lastDateInput: '',
+  cards: [],
+  nextKey: 1,
+};
+
+const $ = function (id) { return document.getElementById(id); };
+
+// ---------------------------------------------------------------------------
+// Start-up: signed in already (session on this phone)? Then start; otherwise show "Sign in with Google".
+// ---------------------------------------------------------------------------
+const SESSION_STORAGE_KEY = 'expenseTrackerSession';
+const sentenceFromLink = new URLSearchParams(window.location.search).get('say') || '';
+if (sentenceFromLink) history.replaceState(null, '', window.location.pathname); // so a reload does not log it twice
+
+$('sayForm').addEventListener('submit', function (event) { event.preventDefault(); checkSentence(); });
+$('signOut').addEventListener('click', function (event) { event.preventDefault(); signOut(); });
+$('sentence').addEventListener('input', startAutoCheck);
+$('openRecent').addEventListener('click', openRecent);
+$('closeRecent').addEventListener('click', function () { $('recentPanel').classList.add('hidden'); });
+$('confirmAll').addEventListener('click', confirmAll);
+setUpMic();
+$('check').disabled = true;
+if (readSession()) startApp(); else showSignIn();
+
+/** Loads the categories etc. and shows the app. */
+function startApp() {
+  $('signInScreen').classList.add('hidden');
+  $('app').classList.remove('hidden');
+  $('who').textContent = readSession().userName;
+  showBanner('Loading…', '');
+  callServer('getStartupData', [], function (data) {
+    state.categories = data.categories;
+    state.firstDateInput = data.firstDateInput;
+    state.lastDateInput = data.lastDateInput;
+    $('check').disabled = false;
+    // Hand edits found in the sheet (shown to both users - owner, 21-Dec-2026).
+    if (data.syncMessage) showBanner(data.syncMessage, ''); else hideBanner();
+    if (sentenceFromLink) { $('sentence').value = sentenceFromLink; checkSentence(); }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Sign in with Google (Google Identity Services, loaded in index.html)
+// ---------------------------------------------------------------------------
+
+function showSignIn() {
+  $('app').classList.add('hidden');
+  $('signInScreen').classList.remove('hidden');
+  const draw = function () {
+    google.accounts.id.initialize({ client_id: CONFIG.googleClientId, callback: onGoogleSignIn });
+    google.accounts.id.renderButton($('googleButton'), { theme: 'filled_blue', size: 'large', text: 'signin_with' });
+  };
+  // The Google script loads in the background; wait for it if needed.
+  if (window.google && google.accounts) draw(); else window.addEventListener('load', draw);
+}
+
+/** Google signed the person in: swap Google's token for our session token (checked by the API). */
+function onGoogleSignIn(response) {
+  $('signInMessage').textContent = 'Checking…';
+  postToApi({ action: 'signIn', idToken: response.credential }).then(function (answer) {
+    if (!answer.ok) { $('signInMessage').textContent = answer.error; return; }
+    localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(answer.result));
+    $('signInMessage').textContent = '';
+    startApp();
+  }).catch(function () { $('signInMessage').textContent = 'No connection - please try again.'; });
+}
+
+/** { sessionToken, userName, expiresAt } or null. */
+function readSession() {
+  try {
+    const session = JSON.parse(localStorage.getItem(SESSION_STORAGE_KEY) || 'null');
+    return session && session.expiresAt > Date.now() ? session : null;
+  } catch (problem) {
+    return null;
+  }
+}
+
+function signOut() {
+  const session = readSession();
+  localStorage.removeItem(SESSION_STORAGE_KEY);
+  if (session) postToApi({ action: 'signOut', sessionToken: session.sessionToken });
+  showSignIn();
+}
+
+// ---------------------------------------------------------------------------
+// Talking to the server
+// ---------------------------------------------------------------------------
+
+/**
+ * Sends one request to the Apps Script API. The body is sent as plain text (not "application/json") on purpose:
+ * that keeps it a "simple" request, which Google's servers accept from another website.
+ */
+function postToApi(body) {
+  return fetch(CONFIG.apiUrl, { method: 'POST', body: JSON.stringify(body) })
+    .then(function (response) { return response.json(); });
+}
+
+/** Calls an API action; onSuccess gets its result. Errors are shown in the banner (and onFailure, if given). */
+function callServer(action, args, onSuccess, onFailure) {
+  const session = readSession();
+  const fail = function (message) {
+    showBanner(message, 'bad');
+    if (onFailure) onFailure(new Error(message));
+  };
+  if (!session) { showSignIn(); return; }
+  postToApi({ action: action, args: args, sessionToken: session.sessionToken })
+    .then(function (answer) {
+      if (answer.ok) { onSuccess(answer.result); return; }
+      if (answer.signInAgain) { localStorage.removeItem(SESSION_STORAGE_KEY); showSignIn(); }
+      fail(answer.error);
+    })
+    .catch(function () { fail('No connection to the server - please try again.'); });
+}
+
+// ---------------------------------------------------------------------------
+// Messages
+// ---------------------------------------------------------------------------
+
+/** kind: '' (neutral), 'good' or 'bad'. */
+function showBanner(text, kind) {
+  const banner = $('banner');
+  banner.textContent = text;
+  banner.className = 'banner' + (kind ? ' ' + kind : '');
+}
+function hideBanner() { $('banner').className = 'banner hidden'; }
+
+// ---------------------------------------------------------------------------
+// Voice: the 🎤 button is shown only if this browser offers speech recognition. If the page is not allowed
+// to use the microphone, the button hides itself and the keyboard's own 🎤 (dictation) is suggested.
+// ---------------------------------------------------------------------------
+
+function setUpMic() {
+  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!Recognition) return; // keep the keyboard tip only
+  const mic = $('mic');
+  mic.classList.remove('hidden');
+  $('micTip').textContent = 'Tap 🎤 Speak, or type.';
+
+  mic.addEventListener('click', function () {
+    const recognition = new Recognition();
+    recognition.interimResults = false;
+    recognition.maxAlternatives = 1;
+    mic.classList.add('listening');
+    mic.textContent = '🎤 Listening…';
+    recognition.onresult = function (event) {
+      $('sentence').value = event.results[0][0].transcript;
+      checkSentence();
+    };
+    recognition.onerror = function (event) {
+      if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(event.error)) {
+        mic.classList.add('hidden');
+        $('micTip').textContent = 'Voice is blocked on this page - tap the 🎤 on your keyboard to speak instead.';
+      } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
+        showBanner('Voice problem: ' + event.error + '. You can also type, or use the keyboard 🎤.', 'bad');
+      }
+    };
+    recognition.onend = function () { mic.classList.remove('listening'); mic.textContent = '🎤 Speak'; };
+    recognition.start();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Automatic check (owner, 21-Dec-2026): once the text has stopped changing for AUTO_CHECK_SECONDS,
+// it is checked without pressing Check. Every new letter or dictated word restarts the countdown.
+// ---------------------------------------------------------------------------
+const AUTO_CHECK_SECONDS = 3;
+let autoCheckTimer = null;
+let countdownTimer = null;
+
+function startAutoCheck() {
+  stopAutoCheck();
+  if (!$('sentence').value.trim()) return;
+  let left = AUTO_CHECK_SECONDS;
+  $('check').textContent = 'Checking in ' + left + '…';
+  countdownTimer = setInterval(function () {
+    left--;
+    if (left > 0) $('check').textContent = 'Checking in ' + left + '…';
+  }, 1000);
+  autoCheckTimer = setTimeout(checkSentence, AUTO_CHECK_SECONDS * 1000);
+}
+
+function stopAutoCheck() {
+  clearTimeout(autoCheckTimer);
+  clearInterval(countdownTimer);
+  $('check').textContent = 'Check now';
+}
+
+// ---------------------------------------------------------------------------
+// Checking a sentence -> cards (newest on top)
+// ---------------------------------------------------------------------------
+
+function checkSentence() {
+  stopAutoCheck();
+  const sentence = $('sentence').value.trim();
+  if (!sentence) { showBanner('Please say or type an expense first.', 'bad'); return; }
+  $('check').disabled = true;
+  hideBanner();
+  callServer('previewForPage', [sentence], function (expenses) {
+    $('check').disabled = false;
+    $('sentence').value = '';
+    $('sentence').blur(); // closes the iPhone keyboard so the first card is in view
+    const newCards = expenses.map(function (expense, index) {
+      return makeCard(expense, 'new', null, index + 1, expenses.length);
+    });
+    // Saved cards are cleared when a new sentence is checked; cards still waiting stay, below the new ones.
+    const waiting = state.cards.filter(function (card) { return card.status !== 'saved'; });
+    state.cards = newCards.concat(waiting);
+    draw();
+    window.scrollTo(0, 0);
+  }, function () { $('check').disabled = false; });
+}
+
+function makeCard(expense, mode, replaces, number, of) {
+  return { key: state.nextKey++, expense: expense, mode: mode, replaces: replaces,
+    status: 'open', editing: null, summary: '', savedId: '', number: number, of: of };
+}
+
+function removeCard(key) { state.cards = state.cards.filter(function (card) { return card.key !== key; }); draw(); }
+
+/** A card that can be saved: not saved yet, no error. */
+function isWaiting(card) { return card.status !== 'saved' && !card.expense.error; }
+
+// ---------------------------------------------------------------------------
+// Drawing
+// ---------------------------------------------------------------------------
+
+/** Small helper: makes an element with a class and text. */
+function make(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+function makeButton(text, className, onClick) {
+  const button = make('button', className, text);
+  button.type = 'button';
+  button.addEventListener('click', onClick);
+  return button;
+}
+
+function draw() {
+  drawProgress();
+  const holder = $('cards');
+  holder.innerHTML = '';
+  state.cards.forEach(function (card) { holder.appendChild(drawCard(card)); });
+}
+
+/**
+ * The bar at the top: "1 of 3 confirmed · 2 to confirm" with Confirm all (owner, 21-Dec-2026).
+ * Counts the cards from what was said (not errors, not a recent entry being edited).
+ */
+function drawProgress() {
+  const counted = state.cards.filter(function (card) { return card.mode === 'new' && !card.expense.error; });
+  const saved = counted.filter(function (card) { return card.status === 'saved'; }).length;
+  const waiting = counted.length - saved;
+  const ready = readyToConfirm().length;
+  const bar = $('progress');
+
+  bar.classList.toggle('hidden', counted.length === 0);
+  bar.classList.toggle('done', counted.length > 0 && waiting === 0);
+  if (waiting === 0) {
+    $('progressText').textContent = '✓ All ' + counted.length + ' confirmed';
+  } else {
+    const noCategory = waiting - ready;
+    $('progressText').textContent = saved + ' of ' + counted.length + ' confirmed · ' + waiting + ' to confirm' +
+      (noCategory ? ' (' + noCategory + ' need' + (noCategory === 1 ? 's' : '') + ' a category)' : '');
+  }
+  const confirmAllButton = $('confirmAll');
+  confirmAllButton.classList.toggle('hidden', ready < 2);
+  confirmAllButton.textContent = 'Confirm all (' + ready + ')';
+  confirmAllButton.disabled = state.cards.some(function (card) { return card.status === 'busy'; });
+}
+
+/** "S$45", "-S$20" (refund). */
+function money(amount) { return (amount < 0 ? '-S$' : 'S$') + Math.abs(amount); }
+
+function labelOf(categoryName) {
+  const found = state.categories.find(function (c) { return c.name === categoryName; });
+  return found ? found.label : categoryName;
+}
+
+/**
+ * One card. Laid out so the important parts come first (owner, 21-Dec-2026):
+ *   [title / amount + category]       [Confirm] [Retry]
+ *                                     [✎ Amount] [✎ Date]
+ *   (amount / date editor, when open)
+ *   date · budget month · note
+ *   category buttons
+ */
+function drawCard(card) {
+  const expense = card.expense;
+  const box = make('div', 'card');
+
+  // Saved: one short line.
+  if (card.status === 'saved') {
+    box.classList.add('saved');
+    box.appendChild(make('div', 'success', '✓ Saved ' + money(expense.sgdForSheet) + ' · ' + labelOf(expense.category) +
+      ' · ' + expense.budgetMonth.label.split('-')[0] + '  (' + card.savedId + ')'));
+    box.appendChild(make('div', 'details', card.summary));
+    return box;
+  }
+
+  const title = card.mode === 'edit' ? 'Editing ' + card.replaces : (card.of > 1 ? 'Expense ' + card.number + ' of ' + card.of : 'Expense');
+  const hasAmount = expense.amount !== null && expense.amount !== undefined;
+
+  // Top line: what it is, and the buttons.
+  const top = make('div', 'cardTop');
+  const what = make('div');
+  what.appendChild(make('div', 'cardTitle', title));
+  if (hasAmount) {
+    const amountLine = make('div', 'amount', money(expense.sgdForSheet) + ' ');
+    if (expense.category) amountLine.appendChild(make('span', 'category', labelOf(expense.category)));
+    else amountLine.appendChild(make('span', 'pick', 'Pick a category ↓'));
+    what.appendChild(amountLine);
+  }
+  top.appendChild(what);
+  top.appendChild(drawTopButtons(card));
+  box.appendChild(top);
+  // The small editor opened by "Change amount" / "Change date" appears right under the top line.
+  if (card.editing === 'amount') box.appendChild(drawAmountEditor(card));
+  if (card.editing === 'date') box.appendChild(drawDateEditor(card));
+
+  if (expense.error) {
+    box.classList.add('error');
+    box.appendChild(make('div', 'problem', expense.error));
+    if (expense.note) box.appendChild(make('div', 'details', 'Said: ' + expense.note));
+  }
+
+  if (hasAmount) {
+    const parts = [expense.dateText, expense.monthText].filter(Boolean);
+    box.appendChild(make('div', 'details', parts.join(' · ')));
+    if (expense.currency !== 'SGD') {
+      box.appendChild(make('div', 'details', expense.amount + ' ' + expense.currency + ' × ' +
+        Number(expense.rate).toFixed(4) + ' = ' + Number(expense.sgdExact).toFixed(2) + ' SGD (rounded up)'));
+    }
+    if (expense.note) box.appendChild(make('div', 'details', 'Note: ' + expense.note));
+    if (expense.amountUncertain) box.appendChild(make('div', 'warning', '⚠ More than one number was said - check the amount.'));
+    if (expense.placeToCheck) box.appendChild(make('div', 'warning', 'Place "' + expense.placeToCheck + '" not recognised - check the category.'));
+  }
+
+  if (!expense.error) box.appendChild(drawCategoryButtons(card));
+  return box;
+}
+
+/**
+ * Top-right corner: Confirm + Retry (Save + Cancel when editing a recent entry), and under them
+ * the "✎ Amount" and "✎ Date" buttons.
+ */
+function drawTopButtons(card) {
+  const corner = make('div', 'corner');
+  const buttons = make('div', 'topButtons');
+  corner.appendChild(buttons);
+  const expense = card.expense;
+  const busy = card.status === 'busy';
+
+  if (!expense.error) {
+    const save = makeButton(busy ? 'Saving…' : (card.mode === 'edit' ? 'Save' : 'Confirm'), 'primary', function () { saveCard(card); });
+    save.disabled = busy || !expense.category;
+    buttons.appendChild(save);
+  }
+  if (card.mode === 'edit') {
+    buttons.appendChild(makeButton('Cancel', 'secondary', function () { removeCard(card.key); }));
+  } else {
+    // Retry: drop this card and put what was said back in the box, to say or type it again.
+    const retry = makeButton('Retry', 'secondary', function () {
+      $('sentence').value = expense.note || expense.sentence || '';
+      removeCard(card.key);
+      $('sentence').focus();
+    });
+    retry.disabled = busy;
+    buttons.appendChild(retry);
+  }
+  if (expense.amount !== null && expense.amount !== undefined) {
+    const changes = make('div', 'topButtons');
+    changes.appendChild(makeButton('✎ Amount', 'secondary small', function () { toggleEditor(card, 'amount'); }));
+    changes.appendChild(makeButton('✎ Date', 'secondary small', function () { toggleEditor(card, 'date'); }));
+    corner.appendChild(changes);
+  }
+  return corner;
+}
+
+function toggleEditor(card, name) {
+  card.editing = card.editing === name ? null : name;
+  draw();
+}
+
+function drawAmountEditor(card) {
+  const editor = make('div', 'editor');
+  const input = make('input');
+  input.type = 'number';
+  input.inputMode = 'decimal';
+  input.step = 'any';
+  input.value = Math.abs(card.expense.amount);
+  editor.appendChild(input);
+  editor.appendChild(make('span', 'details', card.expense.currency + (card.expense.isRefund ? ' (refund)' : '')));
+  editor.appendChild(makeButton('Apply', 'primary small', function () { updateCard(card, { amount: input.value }); }));
+  setTimeout(function () { input.focus(); input.select(); }, 0);
+  return editor;
+}
+
+function drawDateEditor(card) {
+  const editor = make('div', 'editor');
+  const input = make('input');
+  input.type = 'datetime-local';
+  input.min = state.firstDateInput;
+  input.max = state.lastDateInput;
+  input.value = card.expense.dateInput || '';
+  editor.appendChild(input);
+  editor.appendChild(makeButton('Apply', 'primary small', function () { updateCard(card, { dateInput: input.value }); }));
+  return editor;
+}
+
+/** All categories as buttons (wrapped, no scrolling); one tap changes the category. */
+function drawCategoryButtons(card) {
+  const tags = make('div', 'tags');
+  state.categories.forEach(function (category) {
+    const chosen = card.expense.category === category.name;
+    tags.appendChild(makeButton(category.label, 'tag' + (chosen ? ' chosen' : ''), function () {
+      if (chosen || card.status !== 'open') return;
+      card.expense.category = category.name;
+      card.expense.categoryReason = 'You chose it';
+      draw();
+    }));
+  });
+  return tags;
+}
+
+// ---------------------------------------------------------------------------
+// Card actions
+// ---------------------------------------------------------------------------
+
+/** Sends a changed amount or date to the server, which recalculates SGD and the budget month. */
+function updateCard(card, changes) {
+  card.status = 'busy';
+  draw();
+  callServer('updateCardForPage', [card.expense, changes], function (updated) {
+    card.expense = updated;
+    card.status = 'open';
+    card.editing = null;
+    draw();
+  }, function () { card.status = 'open'; draw(); });
+}
+
+/** Saves one card. `then` (optional) runs afterwards, whether it worked or not (used by Confirm all). */
+function saveCard(card, then) {
+  card.status = 'busy';
+  hideBanner();
+  draw();
+  const done = function (saved) {
+    card.status = 'saved';
+    card.savedId = saved.id;
+    card.expense.sgdForSheet = saved.sgdAmount;
+    card.summary = saved.summary;
+    draw();
+    if (then) then(true);
+  };
+  const failed = function () { card.status = 'open'; draw(); if (then) then(false); };
+  if (card.mode === 'edit') callServer('saveEditFromPage', [card.replaces, card.expense], done, failed);
+  else callServer('saveFromPage', [card.expense], done, failed);
+}
+
+/** New cards that can be confirmed now (a category is picked). */
+function readyToConfirm() {
+  return state.cards.filter(function (card) {
+    return card.mode === 'new' && isWaiting(card) && card.status === 'open' && card.expense.category;
+  });
+}
+
+/** Confirm all: saves every ready card, one after another (stops at the first problem). */
+function confirmAll() {
+  const queue = readyToConfirm();
+  const next = function () {
+    const card = queue.shift();
+    if (!card) return;
+    saveCard(card, function (worked) { if (worked) next(); });
+  };
+  next();
+}
+
+// ---------------------------------------------------------------------------
+// Recent entries panel: Edit (opens the entry as a card) and Undo (two taps: Undo -> Confirm undo)
+// ---------------------------------------------------------------------------
+
+function openRecent() {
+  $('recentPanel').classList.remove('hidden');
+  loadRecent();
+}
+
+function loadRecent() {
+  $('recentList').textContent = 'Loading…';
+  callServer('listUndoableEntries', [], drawRecent);
+}
+
+function drawRecent(entries) {
+  const list = $('recentList');
+  list.innerHTML = '';
+  if (!entries.length) { list.appendChild(make('p', 'tip', 'No entries yet.')); return; }
+
+  entries.forEach(function (entry) {
+    const box = make('div', 'entry');
+    box.appendChild(make('div', 'entryMain', money(entry.sgdAmount) + ' · ' + labelOf(entry.category)));
+    box.appendChild(make('div', 'entryDetail', entry.expenseDate + ' · ' + (entry.note || '')));
+    box.appendChild(make('div', 'entryDetail', 'by ' + entry.loggedBy + ' · ' + entry.source + ' · ' + entry.id));
+
+    const buttons = make('div', 'entryButtons');
+    buttons.appendChild(makeButton('Edit', 'secondary small', function () { editEntry(entry.id); }));
+    const undo = makeButton('Undo', 'danger small', function () {
+      if (!undo.classList.contains('confirming')) {
+        undo.classList.add('confirming');
+        undo.textContent = 'Confirm undo';
+        return;
+      }
+      undo.disabled = true;
+      undo.textContent = 'Undoing…';
+      callServer('undoEntry', [entry.id], function () {
+        showBanner('Undone: ' + money(entry.sgdAmount) + ' ' + labelOf(entry.category) + ' (' + entry.id + ')', 'good');
+        loadRecent();
+      }, function () { loadRecent(); });
+    });
+    buttons.appendChild(undo);
+    box.appendChild(buttons);
+    list.appendChild(box);
+  });
+}
+
+/** Opens a recent entry as a card at the top of the screen, to change its category, amount or date. */
+function editEntry(id) {
+  callServer('entryAsCard', [id], function (expense) {
+    $('recentPanel').classList.add('hidden');
+    const waiting = state.cards.filter(function (card) { return card.status !== 'saved'; });
+    state.cards = [makeCard(expense, 'edit', id, 1, 1)].concat(waiting);
+    draw();
+    window.scrollTo(0, 0);
+  });
+}
