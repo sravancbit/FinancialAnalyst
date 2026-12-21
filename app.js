@@ -13,8 +13,8 @@
  *     expense  - the expense from the server (amount, currency, category, date, ...)
  *     mode     - 'new' (from what was said) or 'edit' (an entry from the Entries tab being changed)
  *     replaces - for 'edit': the ID of the entry being changed
- *     status   - 'open' | 'busy' (amount/date being recalculated) | 'sending' (Confirm tapped, saving in the
- *                background - Step 8.5) | 'saved' (the server answered: really saved)
+ *     status   - 'open' | 'busy' (amount/date being recalculated) | 'sending' (Confirm tapped: shown as "Done",
+ *                the server is still finishing - Step 8.5) | 'saved' (the server answered: really saved)
  *     saveError - why the last save failed (shown in red; the card is open again to retry)
  *     took, timings - seconds from Confirm to "saved", and the server's step times (for testing - owner)
  *     editing  - null | 'amount' | 'date'  (which small editor is open)
@@ -366,18 +366,18 @@ function drawProgress() {
   const sending = counted.filter(function (card) { return card.status === 'sending'; }).length;
   const saved = counted.filter(function (card) { return card.status === 'saved'; }).length + sending;
   const waiting = counted.length - saved;
-  const stillSaving = sending ? ' · ' + sending + ' still saving…' : '';
+
   const ready = readyToConfirm().length;
   const bar = $('progress');
 
   bar.classList.toggle('hidden', counted.length === 0);
-  bar.classList.toggle('done', counted.length > 0 && waiting === 0 && sending === 0);
+  bar.classList.toggle('done', counted.length > 0 && waiting === 0);
   if (waiting === 0) {
-    $('progressText').textContent = (sending ? 'All ' : '✓ All ') + counted.length + ' confirmed' + stillSaving;
+    $('progressText').textContent = '✓ All ' + counted.length + ' confirmed';
   } else {
     const noCategory = waiting - ready;
     $('progressText').textContent = saved + ' of ' + counted.length + ' confirmed · ' + waiting + ' to confirm' +
-      (noCategory ? ' (' + noCategory + ' need' + (noCategory === 1 ? 's' : '') + ' a category)' : '') + stillSaving;
+      (noCategory ? ' (' + noCategory + ' need' + (noCategory === 1 ? 's' : '') + ' a category)' : '');
   }
   const confirmAllButton = $('confirmAll');
   confirmAllButton.classList.toggle('hidden', ready < 2);
@@ -405,10 +405,11 @@ function drawCard(card) {
   const expense = card.expense;
   const box = make('div', 'card');
 
-  // Sent: saving in the background - you can carry on or close the app (Step 8.5). Not "saved" yet.
+  // Confirm tapped: "Done" at once - nothing to wait for, the app can be closed (owner, Step 8.5: no "saving…"
+  // wording, so nobody thinks they must wait). It turns into "Saved" when the server has finished.
   if (card.status === 'sending') {
     box.classList.add('sending');
-    box.appendChild(make('div', 'details', '⏳ Saving in background… ' + money(expense.sgdForSheet) + ' · ' + labelOf(expense.category)));
+    box.appendChild(make('div', 'success', '✓ Done · ' + money(expense.sgdForSheet) + ' · ' + labelOf(expense.category)));
     return box;
   }
 
@@ -582,7 +583,7 @@ function updateCard(card, changes) {
 }
 
 /**
- * Saves one card (Step 8.5, owner: Confirm took ~10 s). The card shows "⏳ Saving in background…" at once, so you
+ * Saves one card (Step 8.5, owner: Confirm took ~10 s). The card shows "✓ Done" at once, so you
  * can carry on or close the app; the request still finishes (keepalive). When the server answers, the card
  * becomes "✓ Saved … · took N s", or opens again with the reason in red.
  */
