@@ -208,7 +208,15 @@ function listenWithGemini() {
       if (!answer.text) { showBanner('Could not make out what was said - please try again.', ''); return; }
       $('sentence').value = answer.text;
       checkSentence();
-    }, function () { micState.busy = false; setMicButton('🎤 Speak', false); });
+    }, function (problem) {
+      micState.busy = false;
+      setMicButton('🎤 Speak', false);
+      // Gemini's daily limit used up (to stay free) or not set up: use the phone's own speech from now on.
+      if (/daily limit|not set up/.test(problem.message)) {
+        state.geminiListens = false;
+        showBanner(problem.message + ' Tap 🎤 again to use the phone\'s own speech recognition.', '');
+      }
+    });
   }).then(function (recorder) {
     micState.recorder = recorder;
   }).catch(function () {
