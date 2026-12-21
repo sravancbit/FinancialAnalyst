@@ -51,6 +51,12 @@ $('sentence').addEventListener('input', startAutoCheck);
 $('openRecent').addEventListener('click', openRecent);
 $('closeRecent').addEventListener('click', function () { $('recentPanel').classList.add('hidden'); });
 $('confirmAll').addEventListener('click', confirmAll);
+$('openSettings').addEventListener('click', openSettings);
+$('closeSettings').addEventListener('click', function () { $('settingsPanel').classList.add('hidden'); });
+$('saveCurrency').addEventListener('click', changeCurrency);
+$('newCurrency').addEventListener('change', resetCurrencyConfirm);
+$('currencyFrom').addEventListener('change', resetCurrencyConfirm);
+$('syncNow').addEventListener('click', syncHandEditsNow);
 setUpMic();
 $('check').disabled = true;
 if (readSession()) startApp(); else showSignIn();
@@ -69,7 +75,9 @@ function startApp() {
     state.lastDateInput = data.lastDateInput;
     $('check').disabled = false;
     // Hand edits found in the sheet (shown to both users - owner, 21-Dec-2026).
-    if (data.syncMessage) showBanner(data.syncMessage, ''); else hideBanner();
+    // + a one-time notice, e.g. the other user changed the default currency (Step 8.2).
+    const message = [data.notice, data.syncMessage].filter(Boolean).join(' ');
+    if (message) showBanner(message, ''); else hideBanner();
     if (sentenceFromLink) { $('sentence').value = sentenceFromLink; checkSentence(); }
   });
 }
@@ -122,6 +130,7 @@ function signOut() {
   const session = readSession();
   localStorage.removeItem(SESSION_STORAGE_KEY);
   if (session) postToApi({ action: 'signOut', sessionToken: session.sessionToken });
+  $('settingsPanel').classList.add('hidden');
   showSignIn();
 }
 
@@ -172,16 +181,18 @@ function callServer(action, args, onSuccess, onFailure, attempt) {
 // Messages
 // ---------------------------------------------------------------------------
 
-/** kind: '' (neutral), 'good' or 'bad'. Shown on the main screen, and also in the Recent panel when it is open. */
+// Every place a message is shown: the main screen and the two panels (so it is seen whichever is open).
+const BANNER_IDS = ['banner', 'recentMessage', 'settingsMessage'];
+
+/** kind: '' (neutral), 'good' or 'bad'. Shown on the main screen, and also in the Recent / Settings panel. */
 function showBanner(text, kind) {
-  ['banner', 'recentMessage'].forEach(function (id) {
+  BANNER_IDS.forEach(function (id) {
     $(id).textContent = text;
     $(id).className = 'banner' + (kind ? ' ' + kind : '');
   });
 }
 function hideBanner() {
-  $('banner').className = 'banner hidden';
-  $('recentMessage').className = 'banner hidden';
+  BANNER_IDS.forEach(function (id) { $(id).className = 'banner hidden'; });
 }
 
 // ---------------------------------------------------------------------------
@@ -641,4 +652,102 @@ function editEntry(id) {
     draw();
     window.scrollTo(0, 0);
   });
+}
+
+// ---------------------------------------------------------------------------
+// Settings panel (⚙) - Step 8.2. Each setting is its own section in index.html; add new ones the same way.
+// ---------------------------------------------------------------------------
+
+function openSettings() {
+  $('settingsPanel').classList.remove('hidden');
+  $('settingsMessage').className = 'banner hidden';
+  $('currentCurrency').textContent = '…';
+  callServer('getSettings', [], drawSettings);
+}
+
+function drawSettings(answer) {
+  $('settingsWho').textContent = answer.userName;
+  $('currentCurrency').textContent = answer.currentCurrency;
+
+  // Currency choices, the current one first selected; the date can be today or later only (owner).
+  const select = $('newCurrency');
+  select.innerHTML = '';
+  answer.currencies.forEach(function (code) {
+    const option = make('option', '', code);
+    option.value = code;
+    if (code === answer.currentCurrency) option.selected = true;
+    select.appendChild(option);
+  });
+  $('currencyFrom').min = answer.today;
+  $('currencyFrom').value = answer.today;
+  resetCurrencyConfirm();
+
+  // History, newest first. A change that starts today or later can be deleted (two taps).
+  const list = $('currencyHistory');
+  list.innerHTML = '';
+  answer.history.forEach(function (row) {
+    const line = make('div', 'entryDetail', 'From ' + row.fromText + ': ' + row.currency + (row.changedBy ? ' · ' + row.changedBy : ''));
+    if (row.canDelete) {
+      const remove = makeButton('Delete', 'link', function () {
+        if (!remove.classList.contains('confirming')) { remove.classList.add('confirming'); remove.textContent = 'Confirm delete'; return; }
+        remove.disabled = true;
+        callServer('deleteCurrencyChange', [row.from], function (refreshed) {
+          drawSettings(refreshed);
+          showBanner('Deleted the change to ' + row.currency + ' from ' + row.fromText + '.', 'good');
+        });
+      });
+      line.appendChild(remove);
+    }
+    list.appendChild(line);
+  });
+
+  $('geminiUsage').textContent = answer.geminiReady
+    ? answer.geminiUsedToday + ' of ' + answer.geminiDailyLimit + ' used today'
+    : 'Not set up (no Gemini key) - keywords only.';
+}
+
+/** Back to "Change" when the currency or date is changed after the first tap. */
+function resetCurrencyConfirm() {
+  $('saveCurrency').textContent = 'Change';
+  $('saveCurrency').classList.remove('confirming');
+  $('currencyWarning').classList.add('hidden');
+}
+
+/**
+ * First tap: shows what the change will do (owner: "Are you sure?" with the side effects).
+ * Second tap ("Confirm change"): saves it.
+ */
+function changeCurrency() {
+  const currency = $('newCurrency').value;
+  const from = $('currencyFrom').value;
+  const button = $('saveCurrency');
+  if (!from) { showBanner('Please pick the date the change starts.', 'bad'); return; }
+
+  if (!button.classList.contains('confirming')) {
+    const fromText = new Date(from + 'T00:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    let warning = 'From ' + fromText + ', amounts with no currency will be ' + currency + '. ' +
+      'Expenses in any other currency' + (currency === 'SGD' ? '' : ' (including SGD)') + ' will go to Trip. ' +
+      '"Dollars" still means SGD. The Track tab stays in SGD. Saved expenses do not change.';
+    if (currency === 'INR') warning += ' India expenses will no longer go to Travel ind (they are then local).';
+    $('currencyWarning').textContent = warning;
+    $('currencyWarning').classList.remove('hidden');
+    button.classList.add('confirming');
+    button.textContent = 'Confirm change';
+    return;
+  }
+
+  button.disabled = true;
+  callServer('changeDefaultCurrency', [currency, from], function (refreshed) {
+    button.disabled = false;
+    drawSettings(refreshed);
+    showBanner('Default currency set to ' + currency + ' from ' + from + '. The other user will be told when they next open the app.', 'good');
+  }, function () { button.disabled = false; resetCurrencyConfirm(); });
+}
+
+function syncHandEditsNow() {
+  const button = $('syncNow');
+  button.disabled = true;
+  button.textContent = 'Syncing…';
+  const done = function () { button.disabled = false; button.textContent = 'Sync hand edits now'; };
+  callServer('syncHandEditsNow', [], function (message) { done(); showBanner(message, 'good'); }, done);
 }

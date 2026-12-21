@@ -10,6 +10,7 @@
     - Sign in with Google (first time on a phone, then every 30 days)
     - The app, one screen (owner, 21-Dec-2026):
         header with the signed-in name, "Undo recent" (Recent entries panel: last 10 entries with Edit / Undo)
+        and ⚙ (Settings panel: default currency, Gemini use today, sync hand edits, sign out - Step 8.2)
         a progress bar that stays at the top while expenses wait: "1 of 3 confirmed · 2 to confirm" + Confirm all
         the text box + 🎤; what is typed or said is checked automatically 3 seconds after it stops changing
         the cards, NEWEST FIRST, laid out so the first card's Confirm is visible without scrolling
@@ -41,9 +42,12 @@
     <header>
       <div>
         <h1>Expenses</h1>
-        <div class="who"><span id="who"></span> · <a href="#" id="signOut">sign out</a></div>
+        <div class="who" id="who"></div>
       </div>
-      <button id="openRecent" class="secondary small" type="button">↶ Undo recent</button>
+      <div class="headerRight">
+        <button id="openRecent" class="secondary small" type="button">↶ Undo recent</button>
+        <button id="openSettings" class="secondary small" type="button" aria-label="Settings">⚙</button>
+      </div>
     </header>
 
     <!-- Stays at the top of the screen while there are expenses to confirm. -->
@@ -75,6 +79,48 @@
       <p class="tip">Last 10 entries, anyone's, newest first.</p>
       <div id="recentMessage" class="banner hidden"></div>
       <div id="recentList"></div>
+    </div>
+
+    <!-- Settings panel (opened by ⚙), covers the screen. Step 8.2; more settings can be added as new sections. -->
+    <div id="settingsPanel" class="panel hidden">
+      <div class="panelHeader">
+        <h2>Settings</h2>
+        <button id="closeSettings" class="secondary small" type="button">Close</button>
+      </div>
+      <div id="settingsMessage" class="banner hidden"></div>
+
+      <section class="setting">
+        <h3>Default currency</h3>
+        <p class="tip">Used when no currency is said. "Dollars" always means SGD. The Track tab stays in SGD.
+          Saved expenses never change.</p>
+        <div>Now: <b id="currentCurrency">…</b></div>
+        <div class="settingRow">
+          <select id="newCurrency"></select>
+          <span>from</span>
+          <input id="currencyFrom" type="date">
+          <button id="saveCurrency" class="primary small" type="button">Change</button>
+        </div>
+        <p id="currencyWarning" class="warning hidden"></p>
+        <div id="currencyHistory"></div>
+      </section>
+
+      <section class="setting">
+        <h3>Gemini today</h3>
+        <div id="geminiUsage">…</div>
+        <p class="tip">Free tier only. Gemini is asked only when the keywords cannot pick a category.</p>
+      </section>
+
+      <section class="setting">
+        <h3>Hand edits in the sheet</h3>
+        <button id="syncNow" class="secondary small" type="button">Sync hand edits now</button>
+        <p class="tip">Logs changes typed straight into the Track tab, without the usual 30-minute wait.</p>
+      </section>
+
+      <section class="setting">
+        <h3>Signed in</h3>
+        <div class="settingRow"><span>as <b id="settingsWho"></b></span>
+          <button id="signOut" class="danger small" type="button">Sign out</button></div>
+      </section>
     </div>
   </div>
 
