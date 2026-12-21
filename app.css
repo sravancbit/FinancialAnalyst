@@ -43,7 +43,7 @@ h2 { font-size: 17px; margin: 0; }
 
 /* Progress bar: sticks to the top while there are expenses to confirm */
 .progress {
-  position: sticky; top: 0; z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  position: sticky; top: env(safe-area-inset-top); /* stops just below the status bar */ z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 8px;
   background: var(--accent); color: var(--accent-text); border-radius: 10px; padding: 7px 10px; margin-bottom: 6px;
   font-weight: 600; font-size: 14px;
 }
@@ -114,9 +114,15 @@ button:disabled { opacity: 0.45; cursor: default; }
 /* Undo / ⚙ at the top: big enough to tap easily */
 .topButton { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 16px; font-weight: 600; }
 
-/* Room at the top and for the iPhone home bar. The page is NOT drawn under the status bar (no viewport-fit=cover):
-   iOS blurs anything there, which made the header text look blurred (owner, 21-Dec-2026). */
-body { padding-top: 12px; padding-bottom: calc(80px + env(safe-area-inset-bottom)); } /* room for the tab bar */
+/* Room at the top: the status bar's real height (safe-area-inset-top, 0 in plain Safari) PLUS a margin, because
+   iOS blurs the strip just under the status bar too - the header must sit below that (owner, 21-Dec-2026).
+   Room at the bottom for the tab bar and the iPhone home bar. */
+body {
+  padding-top: calc(env(safe-area-inset-top) + 16px);
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+  padding-bottom: calc(80px + env(safe-area-inset-bottom));
+}
 
 /* Tab bar fixed at the bottom (Step 8.4): ➕ Add · 📋 Entries · ⚙ Settings */
 .tabBar {

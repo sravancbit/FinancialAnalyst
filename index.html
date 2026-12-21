@@ -19,7 +19,11 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- viewport-fit=cover lets the page know the status bar's and home bar's real sizes (env(safe-area-inset-…)),
+       so app.css can keep the header clear of the status bar and the tab bar clear of the home bar.
+       Without it the home-screen app still draws under the status bar but the sizes read as 0 - the header
+       was blurred under the clock bar (owner, 21-Dec-2026). -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Saved to the iPhone home screen, it opens full screen like an app. -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -28,7 +32,7 @@
   <title>Expenses</title>
   <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
        one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
-  <link rel="stylesheet" href="app.css?v=2026-12-21e">
+  <link rel="stylesheet" href="app.css?v=2026-12-21f">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -153,7 +157,7 @@
     </nav>
   </div>
 
-  <script src="config.js?v=2026-12-21e"></script>
-  <script src="app.js?v=2026-12-21e"></script>
+  <script src="config.js?v=2026-12-21f"></script>
+  <script src="app.js?v=2026-12-21f"></script>
 </body>
 </html>
