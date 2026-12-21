@@ -636,32 +636,39 @@ function markNotSaved(card, reason) {
   draw();
 }
 
-// Saves still waiting for the server are listed on the phone (localStorage). If the app is closed before the
-// answer comes, the next start says so - they most likely saved, but it is worth a look (owner, Step 8.5).
+// Saves and removes still waiting for the server are listed on the phone (localStorage). If the app is closed
+// before the answer comes, the next start says so - they most likely went through, but it is worth a look
+// (owner, Step 8.5).
 const SENDING_STORAGE_KEY = 'expenseTrackerSavesInProgress';
+let unfinishedCounter = 0;
 
 function readSending() {
   try { return JSON.parse(localStorage.getItem(SENDING_STORAGE_KEY) || '{}'); } catch (problem) { return {}; }
 }
-function rememberSending(card) {
+/** Adds "what" (e.g. "S$45 Eat out", "removing S$12 Grab") to the list; returns its key for forgetUnfinished. */
+function rememberUnfinished(what) {
+  const key = Date.now() + '-' + (unfinishedCounter++);
   const sending = readSending();
-  sending[card.sentAt + '-' + card.key] = money(card.expense.sgdForSheet) + ' ' + labelOf(card.expense.category);
+  sending[key] = what;
   localStorage.setItem(SENDING_STORAGE_KEY, JSON.stringify(sending));
-  card.sendingKey = card.sentAt + '-' + card.key;
+  return key;
 }
-function forgetSending(card) {
+function forgetUnfinished(key) {
   const sending = readSending();
-  delete sending[card.sendingKey];
+  delete sending[key];
   localStorage.setItem(SENDING_STORAGE_KEY, JSON.stringify(sending));
 }
-/** Called at start-up: the message about saves left unanswered last time ('' if none), and the list is cleared. */
+function rememberSending(card) { card.sendingKey = rememberUnfinished(money(card.expense.sgdForSheet) + ' ' + labelOf(card.expense.category)); }
+function forgetSending(card) { forgetUnfinished(card.sendingKey); }
+
+/** Called at start-up: the message about changes left unanswered last time ('' if none); the list is cleared. */
 function takeUnfinishedSaves() {
   const sending = readSending();
   const left = Object.keys(sending).map(function (key) { return sending[key]; });
   localStorage.removeItem(SENDING_STORAGE_KEY);
   if (!left.length) return '';
-  return left.length + ' expense' + (left.length === 1 ? ' was' : 's were') + ' still saving when the app was closed (' +
-    left.join(', ') + '). They most likely saved - please check the Entries tab.';
+  return left.length + ' change' + (left.length === 1 ? ' was' : 's were') + ' still finishing when the app was closed (' +
+    left.join(', ') + '). They most likely went through - please check the Entries tab.';
 }
 
 /** New cards that can be confirmed now (a category is picked). */
@@ -754,15 +761,23 @@ function entryBox(entry) {
       remove.textContent = 'Confirm remove';
       return;
     }
-    // Shown as removed straight away; the server finishes it even if the app is closed (keepalive).
-    remove.disabled = true;
-    remove.textContent = 'Removing…';
+    // Like Confirm (owner, Step 8.5): "✓ Done" at once, nothing to wait for - the server finishes it even if the
+    // app is closed (keepalive). When it has, the entry leaves the list and the banner says "Removed".
+    const what = money(entry.sgdAmount) + ' ' + labelOf(entry.category);
+    const unfinishedKey = rememberUnfinished('removing ' + what);
+    side.innerHTML = '';
+    side.appendChild(make('span', 'success', '✓ Done'));
     box.classList.add('fading');
     callServer('removeEntry', [entry.id], function (result) {
-      showBanner('Removed: ' + money(entry.sgdAmount) + ' ' + labelOf(entry.category) + ' (' + entry.id + ')' +
+      forgetUnfinished(unfinishedKey);
+      showBanner('Removed: ' + what + ' (' + entry.id + ')' +
         (result.logOnly ? ' - the amount had already been removed from the sheet, so only the Log was updated.' : ''), 'good');
       loadDay(entriesState.day);
-    }, function () { box.classList.remove('fading'); remove.disabled = false; remove.textContent = 'Remove'; remove.classList.remove('confirming'); });
+    }, function () {
+      // Not removed: put the entry back as it was (the reason is in the banner).
+      forgetUnfinished(unfinishedKey);
+      loadDay(entriesState.day);
+    });
   });
   side.appendChild(remove);
 
