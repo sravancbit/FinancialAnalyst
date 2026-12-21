@@ -32,7 +32,7 @@
   <title>Expenses</title>
   <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
        one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
-  <link rel="stylesheet" href="app.css?v=2026-12-21f">
+  <link rel="stylesheet" href="app.css?v=2026-12-21g">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -120,6 +120,12 @@
         <p class="tip">Free tier only. Gemini is asked only when the keywords cannot pick a category.</p>
       </section>
 
+      <!-- Step 8.5: how long the latest save took, step by step (for testing; can be removed later). -->
+      <section class="setting">
+        <h3>Save speed (latest save)</h3>
+        <div id="lastSaveSpeed" class="entryDetail">…</div>
+      </section>
+
       <section class="setting">
         <h3>Hand edits in the sheet</h3>
         <button id="syncNow" class="secondary small" type="button">Sync hand edits now</button>
@@ -157,7 +163,7 @@
     </nav>
   </div>
 
-  <script src="config.js?v=2026-12-21f"></script>
-  <script src="app.js?v=2026-12-21f"></script>
+  <script src="config.js?v=2026-12-21g"></script>
+  <script src="app.js?v=2026-12-21g"></script>
 </body>
 </html>

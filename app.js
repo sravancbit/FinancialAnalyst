@@ -9,11 +9,14 @@
  * (used by the iPhone Shortcut "Log expense": Siri listens, then opens this page).
  *
  * The page keeps a list of cards, NEWEST FIRST (owner, 21-Dec-2026). Each card is:
- *   { key, expense, mode, replaces, status, editing, summary, savedId, number, of }
+ *   { key, expense, mode, replaces, status, editing, summary, savedId, number, of, saveError, sentAt, took, timings }
  *     expense  - the expense from the server (amount, currency, category, date, ...)
  *     mode     - 'new' (from what was said) or 'edit' (an entry from the Entries tab being changed)
  *     replaces - for 'edit': the ID of the entry being changed
- *     status   - 'open' | 'busy' | 'saved'
+ *     status   - 'open' | 'busy' (amount/date being recalculated) | 'sending' (Confirm tapped, saving in the
+ *                background - Step 8.5) | 'saved' (the server answered: really saved)
+ *     saveError - why the last save failed (shown in red; the card is open again to retry)
+ *     took, timings - seconds from Confirm to "saved", and the server's step times (for testing - owner)
  *     editing  - null | 'amount' | 'date'  (which small editor is open)
  *     number, of - "Expense 2 of 3" within one sentence
  * Every change calls draw(), which redraws the progress bar and all cards from this list.
@@ -46,7 +49,7 @@ const RETRY_WAIT_SECONDS = [1, 3]; // wait 1 s, then 3 s, before giving up
 const READ_TIMEOUT_SECONDS = 30;
 const SAVE_TIMEOUT_SECONDS = 120;
 // Actions that change something: sent with keepalive so they finish even if the app is closed straight away.
-const SAVING_ACTIONS = ['saveFromPage', 'saveEditFromPage', 'removeEntry', 'undoEntriesForCleanup',
+const SAVING_ACTIONS = ['saveFromPage', 'saveManyFromPage', 'saveEditFromPage', 'removeEntry', 'undoEntriesForCleanup',
   'changeDefaultCurrency', 'deleteCurrencyChange', 'syncHandEditsNow', 'signOut'];
 const SPEECH_LANGUAGE = 'en-IN'; // English (India) speech model - better for Indian accents (owner, 21-Dec-2026)
 const sentenceFromLink = new URLSearchParams(window.location.search).get('say') || '';
@@ -70,7 +73,7 @@ function startApp() {
     $('check').disabled = false;
     // Hand edits found in the sheet (shown to both users - owner, 21-Dec-2026).
     // + a one-time notice, e.g. the other user changed the default currency (Step 8.2).
-    const message = [data.notice, data.syncMessage].filter(Boolean).join(' ');
+    const message = [takeUnfinishedSaves(), data.notice, data.syncMessage].filter(Boolean).join(' ');
     if (message) showBanner(message, ''); else hideBanner();
     if (sentenceFromLink) { $('sentence').value = sentenceFromLink; checkSentence(); }
   });
@@ -167,7 +170,12 @@ function callServer(action, args, onSuccess, onFailure, attempt) {
   if (!session) { showSignIn(); return; }
   postToApi({ action: action, args: args, sessionToken: session.sessionToken })
     .then(function (answer) {
-      if (answer.ok) { onSuccess(answer.result); return; }
+      if (answer.ok) {
+        // A mistake in the page's own code while handling the answer is NOT a connection problem:
+        // say what it is, and do not send the request again (it already worked on the server).
+        try { onSuccess(answer.result); } catch (problem) { fail('Page problem: ' + problem.message + ' - please close the app and open it again.'); }
+        return;
+      }
       if (answer.signInAgain) { localStorage.removeItem(SESSION_STORAGE_KEY); showSignIn(); }
       fail(answer.error);
     })
@@ -354,19 +362,22 @@ function draw() {
  */
 function drawProgress() {
   const counted = state.cards.filter(function (card) { return card.mode === 'new' && !card.expense.error; });
-  const saved = counted.filter(function (card) { return card.status === 'saved'; }).length;
+  // Confirmed = saved, or sent and still saving in the background (Step 8.5).
+  const sending = counted.filter(function (card) { return card.status === 'sending'; }).length;
+  const saved = counted.filter(function (card) { return card.status === 'saved'; }).length + sending;
   const waiting = counted.length - saved;
+  const stillSaving = sending ? ' · ' + sending + ' still saving…' : '';
   const ready = readyToConfirm().length;
   const bar = $('progress');
 
   bar.classList.toggle('hidden', counted.length === 0);
-  bar.classList.toggle('done', counted.length > 0 && waiting === 0);
+  bar.classList.toggle('done', counted.length > 0 && waiting === 0 && sending === 0);
   if (waiting === 0) {
-    $('progressText').textContent = '✓ All ' + counted.length + ' confirmed';
+    $('progressText').textContent = (sending ? 'All ' : '✓ All ') + counted.length + ' confirmed' + stillSaving;
   } else {
     const noCategory = waiting - ready;
     $('progressText').textContent = saved + ' of ' + counted.length + ' confirmed · ' + waiting + ' to confirm' +
-      (noCategory ? ' (' + noCategory + ' need' + (noCategory === 1 ? 's' : '') + ' a category)' : '');
+      (noCategory ? ' (' + noCategory + ' need' + (noCategory === 1 ? 's' : '') + ' a category)' : '') + stillSaving;
   }
   const confirmAllButton = $('confirmAll');
   confirmAllButton.classList.toggle('hidden', ready < 2);
@@ -394,12 +405,20 @@ function drawCard(card) {
   const expense = card.expense;
   const box = make('div', 'card');
 
-  // Saved: one short line.
+  // Sent: saving in the background - you can carry on or close the app (Step 8.5). Not "saved" yet.
+  if (card.status === 'sending') {
+    box.classList.add('sending');
+    box.appendChild(make('div', 'details', '⏳ Saving in background… ' + money(expense.sgdForSheet) + ' · ' + labelOf(expense.category)));
+    return box;
+  }
+
+  // Saved (the server confirmed it): one short line, the month total, and how long it took (for testing).
   if (card.status === 'saved') {
     box.classList.add('saved');
     box.appendChild(make('div', 'success', '✓ Saved ' + money(expense.sgdForSheet) + ' · ' + labelOf(expense.category) +
-      ' · ' + expense.budgetMonth.label.split('-')[0] + '  (' + card.savedId + ')'));
+      ' · ' + expense.budgetMonth.label.split('-')[0] + '  (' + card.savedId + ')' + (card.took ? ' · took ' + card.took + ' s' : '')));
     box.appendChild(make('div', 'details', card.summary));
+    if (card.timings) box.appendChild(make('div', 'details', 'Server steps: ' + card.timings));
     return box;
   }
 
@@ -427,6 +446,12 @@ function drawCard(card) {
   // The small editor opened by "Change amount" / "Change date" appears right under the top line.
   if (card.editing === 'amount') box.appendChild(drawAmountEditor(card));
   if (card.editing === 'date') box.appendChild(drawDateEditor(card));
+
+  // The last save did not go through (Step 8.5): say why; Confirm tries again.
+  if (card.saveError) {
+    box.classList.add('error');
+    box.appendChild(make('div', 'problem', 'Not saved: ' + card.saveError + ' - tap Confirm to try again.'));
+  }
 
   if (expense.error) {
     box.classList.add('error');
@@ -556,22 +581,86 @@ function updateCard(card, changes) {
   }, function () { card.status = 'open'; draw(); });
 }
 
-/** Saves one card. `then` (optional) runs afterwards, whether it worked or not (used by Confirm all). */
-function saveCard(card, then) {
-  card.status = 'busy';
+/**
+ * Saves one card (Step 8.5, owner: Confirm took ~10 s). The card shows "⏳ Saving in background…" at once, so you
+ * can carry on or close the app; the request still finishes (keepalive). When the server answers, the card
+ * becomes "✓ Saved … · took N s", or opens again with the reason in red.
+ */
+function saveCard(card) {
+  startSending([card]);
+  if (card.mode === 'edit') callServer('saveEditFromPage', [card.replaces, card.expense], function (saved) { markSaved(card, saved); }, function (problem) { markNotSaved(card, problem.message); });
+  else callServer('saveFromPage', [card.expense], function (saved) { markSaved(card, saved); }, function (problem) { markNotSaved(card, problem.message); });
+}
+
+/** Confirm all (Step 8.5): every ready card in ONE request - the server does its checks once, not per card. */
+function confirmAll() {
+  const cards = readyToConfirm();
+  if (!cards.length) return;
+  startSending(cards);
+  callServer('saveManyFromPage', [cards.map(function (card) { return card.expense; })], function (results) {
+    results.forEach(function (result, index) {
+      if (result.ok) markSaved(cards[index], result.saved); else markNotSaved(cards[index], result.error);
+    });
+  }, function (problem) {
+    cards.forEach(function (card) { markNotSaved(card, problem.message); });
+  });
+}
+
+function startSending(cards) {
   hideBanner();
+  cards.forEach(function (card) {
+    card.status = 'sending';
+    card.saveError = '';
+    card.sentAt = Date.now();
+    rememberSending(card);
+  });
   draw();
-  const done = function (saved) {
-    card.status = 'saved';
-    card.savedId = saved.id;
-    card.expense.sgdForSheet = saved.sgdAmount;
-    card.summary = saved.summary;
-    draw();
-    if (then) then(true);
-  };
-  const failed = function () { card.status = 'open'; draw(); if (then) then(false); };
-  if (card.mode === 'edit') callServer('saveEditFromPage', [card.replaces, card.expense], done, failed);
-  else callServer('saveFromPage', [card.expense], done, failed);
+}
+
+function markSaved(card, saved) {
+  forgetSending(card);
+  card.status = 'saved';
+  card.savedId = saved.id;
+  card.expense.sgdForSheet = saved.sgdAmount;
+  card.summary = saved.summary;
+  card.timings = saved.timings || '';
+  card.took = ((Date.now() - card.sentAt) / 1000).toFixed(1);
+  draw();
+}
+
+function markNotSaved(card, reason) {
+  forgetSending(card);
+  card.status = 'open';
+  card.saveError = reason;
+  draw();
+}
+
+// Saves still waiting for the server are listed on the phone (localStorage). If the app is closed before the
+// answer comes, the next start says so - they most likely saved, but it is worth a look (owner, Step 8.5).
+const SENDING_STORAGE_KEY = 'expenseTrackerSavesInProgress';
+
+function readSending() {
+  try { return JSON.parse(localStorage.getItem(SENDING_STORAGE_KEY) || '{}'); } catch (problem) { return {}; }
+}
+function rememberSending(card) {
+  const sending = readSending();
+  sending[card.sentAt + '-' + card.key] = money(card.expense.sgdForSheet) + ' ' + labelOf(card.expense.category);
+  localStorage.setItem(SENDING_STORAGE_KEY, JSON.stringify(sending));
+  card.sendingKey = card.sentAt + '-' + card.key;
+}
+function forgetSending(card) {
+  const sending = readSending();
+  delete sending[card.sendingKey];
+  localStorage.setItem(SENDING_STORAGE_KEY, JSON.stringify(sending));
+}
+/** Called at start-up: the message about saves left unanswered last time ('' if none), and the list is cleared. */
+function takeUnfinishedSaves() {
+  const sending = readSending();
+  const left = Object.keys(sending).map(function (key) { return sending[key]; });
+  localStorage.removeItem(SENDING_STORAGE_KEY);
+  if (!left.length) return '';
+  return left.length + ' expense' + (left.length === 1 ? ' was' : 's were') + ' still saving when the app was closed (' +
+    left.join(', ') + '). They most likely saved - please check the Entries tab.';
 }
 
 /** New cards that can be confirmed now (a category is picked). */
@@ -581,16 +670,6 @@ function readyToConfirm() {
   });
 }
 
-/** Confirm all: saves every ready card, one after another (stops at the first problem). */
-function confirmAll() {
-  const queue = readyToConfirm();
-  const next = function () {
-    const card = queue.shift();
-    if (!card) return;
-    saveCard(card, function (worked) { if (worked) next(); });
-  };
-  next();
-}
 
 // ---------------------------------------------------------------------------
 // Tabs (Step 8.4): ➕ Add · 📋 Entries · ⚙ Settings, chosen from the bar at the bottom.
@@ -759,6 +838,7 @@ function drawSettings(answer) {
     list.appendChild(line);
   });
 
+  $('lastSaveSpeed').textContent = answer.lastSaveTimings || 'No save yet.';
   $('geminiUsage').textContent = answer.geminiReady
     ? answer.geminiUsedToday + ' of ' + answer.geminiDailyLimit + ' used today'
     : 'Not set up (no Gemini key) - keywords only.';

@@ -76,6 +76,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 /* Expense cards - compact: amount, category and Confirm on the first lines */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin-top: 8px; }
 .card.saved { border-color: var(--good); padding: 7px 10px; }
+.card.sending { border-style: dashed; padding: 7px 10px; } /* Confirm tapped, saving in the background */
 .card.error { border-color: var(--bad); }
 .cardTop { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
 .cardTitle { font-size: 12px; color: var(--muted); }
