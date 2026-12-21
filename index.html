@@ -32,7 +32,7 @@
   <title>Expenses</title>
   <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
        one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
-  <link rel="stylesheet" href="app.css?v=2026-12-22a">
+  <link rel="stylesheet" href="app.css?v=2026-12-22b">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -100,6 +100,11 @@
     <!-- ⚙ Settings tab (Steps 8.2/8.3). More settings can be added as new sections. -->
     <div id="settingsView" class="view hidden">
       <section class="setting">
+        <h3>Expense Tracker sheet</h3>
+        <p class="tip">The budget workbook (Track tab) in Google Sheets.</p>
+        <a id="sheetLink" class="hidden" href="#" target="_blank" rel="noopener">Open the Google Sheet ↗</a>
+      </section>
+      <section class="setting">
         <h3>Default currency</h3>
         <p class="tip">Used when no currency is said. "Dollars" always means SGD. The Track tab stays in SGD.
           Saved expenses never change.</p>
@@ -163,7 +168,7 @@
     </nav>
   </div>
 
-  <script src="config.js?v=2026-12-22a"></script>
-  <script src="app.js?v=2026-12-22a"></script>
+  <script src="config.js?v=2026-12-22b"></script>
+  <script src="app.js?v=2026-12-22b"></script>
 </body>
 </html>

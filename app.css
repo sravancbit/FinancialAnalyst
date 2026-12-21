@@ -103,14 +103,12 @@ button:disabled { opacity: 0.45; cursor: default; }
 .entry { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin-bottom: 7px; }
 .entryMain { font-weight: 600; }
 .entryDetail { color: var(--muted); font-size: 12px; margin-top: 2px; }
-.entryButtons { display: flex; gap: 8px; margin-top: 6px; }
 
 /* Sign-in screen and the signed-in name */
 .signIn { text-align: center; margin-top: 30vh; }
 .signIn p { color: var(--muted); }
 #googleButton { display: inline-block; margin-top: 12px; }
 .who { color: var(--muted); font-size: 12px; }
-.headerRight { display: flex; gap: 8px; align-items: center; }
 /* Undo / ⚙ at the top: big enough to tap easily */
 .topButton { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 16px; font-weight: 600; }
 

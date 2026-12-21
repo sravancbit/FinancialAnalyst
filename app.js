@@ -1070,6 +1070,8 @@ function loadSettings() {
 
 function drawSettings(answer) {
   $('settingsWho').textContent = answer.userName;
+  $('sheetLink').href = answer.sheetUrl; // from the server after sign-in - the sheet's address is not on GitHub
+  $('sheetLink').classList.remove('hidden');
   $('currentCurrency').textContent = answer.currentCurrency;
 
   // Currency choices, the current one first selected; the date can be today or later only (owner).
