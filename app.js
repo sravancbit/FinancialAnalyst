@@ -59,7 +59,15 @@ const SAVE_TIMEOUT_SECONDS = 120;
 const SAVING_ACTIONS = ['saveFromPage', 'saveManyFromPage', 'saveEditFromPage', 'removeEntry', 'undoEntriesForCleanup',
   'changeDefaultCurrency', 'deleteCurrencyChange', 'syncHandEditsNow', 'signOut'];
 const sentenceFromLink = new URLSearchParams(window.location.search).get('say') || '';
-if (sentenceFromLink) history.replaceState(null, '', window.location.pathname); // so a reload does not log it twice
+// ?say=… (Siri) so a reload does not log it twice; ?fresh=… (left by the automatic update below) just to tidy up.
+if (window.location.search) history.replaceState(null, '', window.location.pathname);
+
+// The version of this page, from the ?v=… tag index.html loaded app.js with (used by the automatic update check).
+const PAGE_VERSION = (function () {
+  const script = document.currentScript;
+  const found = script && script.src ? script.src.match(/[?&]v=([^&]+)/) : null;
+  return found ? decodeURIComponent(found[1]) : '';
+})();
 
 // (The buttons are wired up and the page started at the END of this file - see startPage.)
 
@@ -92,6 +100,41 @@ function startApp() {
     if (message) showBanner(message, ''); else hideBanner();
     if (sentenceFromLink && !readAtOnce) { $('sentence').value = sentenceFromLink; checkSentence(); }
   });
+}
+
+// ---------------------------------------------------------------------------
+// Automatic update (owner, 22-Dec-2026). GitHub lets the phone keep a copy of the page for up to 10 minutes,
+// and the home-screen app can stay open for days - so a phone could keep running an OLD version after an update.
+// When the page opens, and each time it comes back to the screen, it quietly asks GitHub for the page itself
+// (never a kept copy). If a newer version is out, the page reloads once - but only when nothing is going on:
+// no Siri sentence, no text in the box, no card waiting, no save still finishing. Otherwise the next open does it.
+// ---------------------------------------------------------------------------
+const UPDATE_CHECK_EVERY_SECONDS = 60;
+const RELOADED_FOR_KEY = 'expenseTrackerReloadedFor'; // the version we already reloaded for (never loop)
+let lastUpdateCheck = 0;
+
+function checkForNewerPage() {
+  if (!PAGE_VERSION) return;
+  if (Date.now() - lastUpdateCheck < UPDATE_CHECK_EVERY_SECONDS * 1000) return;
+  lastUpdateCheck = Date.now();
+  // A different address every time + no-store = GitHub's latest page, never a kept copy.
+  fetch(window.location.pathname + '?check=' + Date.now(), { cache: 'no-store' })
+    .then(function (response) { return response.text(); })
+    .then(function (html) {
+      const found = html.match(/app\.js\?v=([^"'&]+)/);
+      if (!found || found[1] === PAGE_VERSION || !safeToReload()) return;
+      if (sessionStorage.getItem(RELOADED_FOR_KEY) === found[1]) return; // reloaded for it already: do not loop
+      sessionStorage.setItem(RELOADED_FOR_KEY, found[1]);
+      window.location.replace(window.location.pathname + '?fresh=' + encodeURIComponent(found[1]));
+    })
+    .catch(function () { /* no connection: try again next time */ });
+}
+
+/** True when reloading loses nothing: no Siri sentence, empty text box, every card saved, no save still finishing. */
+function safeToReload() {
+  return !sentenceFromLink && !$('sentence').value.trim() &&
+    state.cards.every(function (card) { return card.status === 'saved'; }) &&
+    Object.keys(readSending()).length === 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1215,5 +1258,7 @@ function startPage() {
   setUpMic();
   $('check').disabled = true;
   if (readSession()) startApp(); else showSignIn();
+  checkForNewerPage();
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') checkForNewerPage(); });
 }
 startPage();
