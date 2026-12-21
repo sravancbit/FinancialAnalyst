@@ -36,6 +36,11 @@ const $ = function (id) { return document.getElementById(id); };
 // Start-up: signed in already (session on this phone)? Then start; otherwise show "Sign in with Google".
 // ---------------------------------------------------------------------------
 const SESSION_STORAGE_KEY = 'expenseTrackerSession';
+// Actions that only READ or work something out (nothing is saved), so they can safely be sent again
+// when the connection drops - e.g. right after Siri hands over to Safari. Saves are never re-sent
+// automatically, so an expense can never be logged twice.
+const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'entryAsCard', 'listUndoableEntries'];
+const RETRY_WAIT_SECONDS = [1, 3]; // wait 1 s, then 3 s, before giving up
 const SPEECH_LANGUAGE = 'en-IN'; // English (India) speech model - better for Indian accents (owner, 21-Dec-2026)
 const sentenceFromLink = new URLSearchParams(window.location.search).get('say') || '';
 if (sentenceFromLink) history.replaceState(null, '', window.location.pathname); // so a reload does not log it twice
@@ -55,6 +60,8 @@ function startApp() {
   $('signInScreen').classList.add('hidden');
   $('app').classList.remove('hidden');
   $('who').textContent = readSession().userName;
+  // Show what Siri heard straight away, so it is never lost even if the server is slow to answer.
+  if (sentenceFromLink) $('sentence').value = sentenceFromLink;
   showBanner('Loading…', '');
   callServer('getStartupData', [], function (data) {
     state.categories = data.categories;
@@ -83,14 +90,22 @@ function showSignIn() {
 }
 
 /** Google signed the person in: swap Google's token for our session token (checked by the API). */
-function onGoogleSignIn(response) {
-  $('signInMessage').textContent = 'Checking…';
+function onGoogleSignIn(response, attempt) {
+  attempt = attempt || 0;
+  $('signInMessage').textContent = attempt ? 'Connecting…' : 'Checking…';
   postToApi({ action: 'signIn', idToken: response.credential }).then(function (answer) {
     if (!answer.ok) { $('signInMessage').textContent = answer.error; return; }
     localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(answer.result));
     $('signInMessage').textContent = '';
     startApp();
-  }).catch(function () { $('signInMessage').textContent = 'No connection - please try again.'; });
+  }).catch(function (problem) {
+    // Signing in saves nothing but a session, so it is safe to try again (same waits as callServer).
+    if (attempt < RETRY_WAIT_SECONDS.length) {
+      setTimeout(function () { onGoogleSignIn(response, attempt + 1); }, RETRY_WAIT_SECONDS[attempt] * 1000);
+      return;
+    }
+    $('signInMessage').textContent = 'No connection (' + (problem && problem.message ? problem.message : 'unknown') + ') - please try again.';
+  });
 }
 
 /** { sessionToken, userName, expiresAt } or null. */
@@ -128,7 +143,8 @@ function postToApi(body) {
 }
 
 /** Calls an API action; onSuccess gets its result. Errors are shown in the banner (and onFailure, if given). */
-function callServer(action, args, onSuccess, onFailure) {
+function callServer(action, args, onSuccess, onFailure, attempt) {
+  attempt = attempt || 0;
   const session = readSession();
   const fail = function (message) {
     showBanner(message, 'bad');
@@ -141,7 +157,15 @@ function callServer(action, args, onSuccess, onFailure) {
       if (answer.signInAgain) { localStorage.removeItem(SESSION_STORAGE_KEY); showSignIn(); }
       fail(answer.error);
     })
-    .catch(function () { fail('No connection to the server - please try again.'); });
+    .catch(function (problem) {
+      if (SAFE_TO_RETRY.indexOf(action) !== -1 && attempt < RETRY_WAIT_SECONDS.length) {
+        showBanner('Connecting…', '');
+        setTimeout(function () { callServer(action, args, onSuccess, onFailure, attempt + 1); }, RETRY_WAIT_SECONDS[attempt] * 1000);
+        return;
+      }
+      // The browser's own reason (e.g. "Load failed") is shown too, to help find the cause.
+      fail('No connection to the server (' + (problem && problem.message ? problem.message : 'unknown') + ') - please try again.');
+    });
 }
 
 // ---------------------------------------------------------------------------
