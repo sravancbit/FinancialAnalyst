@@ -39,8 +39,15 @@ const SESSION_STORAGE_KEY = 'expenseTrackerSession';
 // Actions that only READ or work something out (nothing is saved), so they can safely be sent again
 // when the connection drops - e.g. right after Siri hands over to Safari. Saves are never re-sent
 // automatically, so an expense can never be logged twice.
-const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'entryAsCard', 'listUndoableEntries'];
+const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'entryAsCard', 'listUndoableEntries',
+  'getSettings', 'listEntriesForCleanup'];
 const RETRY_WAIT_SECONDS = [1, 3]; // wait 1 s, then 3 s, before giving up
+// A request with no answer by then counts as failed. Changes get longer: undoing many entries at once takes time.
+const READ_TIMEOUT_SECONDS = 30;
+const SAVE_TIMEOUT_SECONDS = 120;
+// Actions that change something: sent with keepalive so they finish even if the app is closed straight away.
+const SAVING_ACTIONS = ['saveFromPage', 'saveEditFromPage', 'undoEntry', 'undoEntriesForCleanup',
+  'changeDefaultCurrency', 'deleteCurrencyChange', 'syncHandEditsNow', 'signOut'];
 const SPEECH_LANGUAGE = 'en-IN'; // English (India) speech model - better for Indian accents (owner, 21-Dec-2026)
 const sentenceFromLink = new URLSearchParams(window.location.search).get('say') || '';
 if (sentenceFromLink) history.replaceState(null, '', window.location.pathname); // so a reload does not log it twice
@@ -66,6 +73,7 @@ if (readSession()) startApp(); else showSignIn();
 
 /** Loads the categories etc. and shows the app. */
 function startApp() {
+  $('starting').classList.add('hidden');
   $('signInScreen').classList.add('hidden');
   $('app').classList.remove('hidden');
   $('who').textContent = readSession().userName;
@@ -90,6 +98,7 @@ function startApp() {
 // ---------------------------------------------------------------------------
 
 function showSignIn() {
+  $('starting').classList.add('hidden');
   $('app').classList.add('hidden');
   $('signInScreen').classList.remove('hidden');
   const draw = function () {
@@ -148,10 +157,21 @@ function signOut() {
 function postToApi(body) {
   // keepalive: the request is still sent and finished if the app is closed or put away right after a tap
   // (owner, 21-Dec-2026: "if the button is clicked and he comes out of the app, it should still be processed").
-  // Browsers allow keepalive only for small requests (64 KB), so voice clips are sent without it.
+  // Used ONLY for actions that change something (SAVING_ACTIONS); reads don't need it, and Safari is less
+  // reliable with it while the page is still opening (e.g. straight after Siri). Browsers allow it up to 64 KB.
   const text = JSON.stringify(body);
-  return fetch(CONFIG.apiUrl, { method: 'POST', body: text, keepalive: text.length < 60000 })
-    .then(function (response) { return response.json(); });
+  const saving = SAVING_ACTIONS.indexOf(body.action) !== -1;
+  const keepalive = saving && text.length < 60000;
+  // Give up after a while, so the page can never hang on "Loading…" (the error is shown instead).
+  const seconds = saving ? SAVE_TIMEOUT_SECONDS : READ_TIMEOUT_SECONDS;
+  const stopper = new AbortController();
+  const timer = setTimeout(function () { stopper.abort(); }, seconds * 1000);
+  return fetch(CONFIG.apiUrl, { method: 'POST', body: text, keepalive: keepalive, signal: stopper.signal })
+    .then(function (response) { return response.json(); })
+    .catch(function (problem) {
+      throw problem && problem.name === 'AbortError' ? new Error('no answer after ' + seconds + ' s') : problem;
+    })
+    .finally(function () { clearTimeout(timer); });
 }
 
 /** Calls an API action; onSuccess gets its result. Errors are shown in the banner (and onFailure, if given). */
@@ -765,7 +785,8 @@ function loadCleanup() {
   $('cleanupArea').classList.remove('hidden');
   $('cleanupList').textContent = 'Loading…';
   cleanup.ticked = {};
-  callServer('listEntriesForCleanup', [], function (entries) { cleanup.entries = entries; drawCleanup(); });
+  callServer('listEntriesForCleanup', [], function (entries) { cleanup.entries = entries; drawCleanup(); },
+    function (problem) { $('cleanupList').textContent = 'Could not load the entries: ' + problem.message; });
 }
 
 function drawCleanup() {
@@ -814,6 +835,7 @@ function undoTicked() {
     const problems = result.problems.map(function (p) { return p.id + ': ' + p.error; }).join(' ');
     showBanner('Undone ' + result.undone.length + ' of ' + ids.length + ' entries.' + (problems ? ' Not undone - ' + problems : ''),
       problems ? 'bad' : 'good');
+    $('settingsMessage').scrollIntoView({ block: 'start', behavior: 'smooth' }); // the result is at the top of Settings
     loadCleanup();
-  }, function () { drawCleanup(); });
+  }, function () { drawCleanup(); $('settingsMessage').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
 }

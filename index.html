@@ -25,10 +25,22 @@
   <meta name="apple-mobile-web-app-title" content="Expenses">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>Expenses</title>
-  <link rel="stylesheet" href="app.css">
+  <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
+       one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
+  <link rel="stylesheet" href="app.css?v=2026-12-21c">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
+  <!-- Shown until app.js decides between the sign-in screen and the app; replaced by an error if the page breaks. -->
+  <p id="starting" class="starting">Starting…</p>
+  <script>
+    // Any error while the page runs is shown on screen (instead of a blank or "stuck" page), with how to recover.
+    window.addEventListener('error', function (event) {
+      var box = document.getElementById('starting');
+      box.classList.remove('hidden');
+      box.textContent = 'Something went wrong: ' + event.message + '. Please close the app fully and open it again.';
+    });
+  </script>
   <!-- Sign in -->
   <div id="signInScreen" class="signIn hidden">
     <h1>Expenses</h1>
@@ -139,7 +151,7 @@
     </div>
   </div>
 
-  <script src="config.js"></script>
-  <script src="app.js"></script>
+  <script src="config.js?v=2026-12-21c"></script>
+  <script src="app.js?v=2026-12-21c"></script>
 </body>
 </html>
