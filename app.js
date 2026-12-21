@@ -367,6 +367,9 @@ function checkSiriSentenceAtOnce(sentence) {
   state.lastDateInput = keptCategories.lastDateInput;
   const expenses = readOnPhone(sentence);
   if (!expenses) return false;
+  // Saved at once ("Done"), but the SERVER reads these again with the latest keywords before writing them
+  // (recheckCategory_ in WebApp.js) - the kept keywords may be a little out of date.
+  expenses.forEach(function (expense) { expense.readWithKeptKeywords = true; });
   showNewCards(expenses);
   state.earlyCheck = { sentence: sentence, keys: state.cards.slice(0, expenses.length).map(function (card) { return card.key; }), summary: readingSummary(expenses) };
   fillInFromServer(true); // rates now; Gemini only after the fresh keywords (they may already know the word)
@@ -814,6 +817,7 @@ function markSaved(card, saved) {
   card.status = 'saved';
   card.savedId = saved.id;
   card.expense.sgdForSheet = saved.sgdAmount;
+  card.expense.category = saved.category; // the server may have used a newer keyword's category (instant Siri card)
   card.summary = saved.summary;
   card.timings = saved.timings || '';
   card.took = ((Date.now() - card.sentAt) / 1000).toFixed(1);
