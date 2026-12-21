@@ -9,7 +9,7 @@
   Screens:
     - Sign in with Google (first time on a phone, then every 30 days)
     - The app, one screen (owner, 21-Dec-2026):
-        header with the signed-in name, "Undo recent" (Recent entries panel: last 10 entries with Edit / Undo)
+        header with the signed-in name, "↶ Undo" (Recent entries panel: last 10 entries with Edit / Undo)
         and ⚙ (Settings panel: default currency, Gemini use today, sync hand edits, sign out - Step 8.2)
         a progress bar that stays at the top while expenses wait: "1 of 3 confirmed · 2 to confirm" + Confirm all
         the text box + 🎤; what is typed or said is checked automatically 3 seconds after it stops changing
@@ -18,7 +18,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <!-- Saved to the iPhone home screen, it opens full screen like an app. -->
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
@@ -45,8 +45,8 @@
         <div class="who" id="who"></div>
       </div>
       <div class="headerRight">
-        <button id="openRecent" class="secondary small" type="button">↶ Undo recent</button>
-        <button id="openSettings" class="secondary small" type="button" aria-label="Settings">⚙</button>
+        <button id="openRecent" class="secondary topButton" type="button">↶ Undo</button>
+        <button id="openSettings" class="secondary topButton" type="button" aria-label="Settings">⚙</button>
       </div>
     </header>
 
@@ -60,17 +60,16 @@
     <div id="banner" class="banner hidden"></div>
 
     <form id="sayForm" autocomplete="off">
-      <textarea id="sentence" rows="2" placeholder="e.g. dinner 45 and grab 12 yesterday"></textarea>
+      <textarea id="sentence" rows="2" placeholder="Type, or tap the keyboard 🎤 - e.g. dinner 45 and grab 12 yesterday"></textarea>
       <div class="inputButtons">
         <button id="mic" class="secondary hidden" type="button">🎤 Speak</button>
         <button id="check" class="primary" type="submit">Check now</button>
       </div>
-      <p id="micTip" class="tip">Tip: tap the 🎤 on your keyboard to speak.</p>
     </form>
 
     <div id="cards"></div>
 
-    <!-- Recent entries panel (opened by "Undo recent"), covers the screen. -->
+    <!-- Recent entries panel (opened by "↶ Undo"), covers the screen. -->
     <div id="recentPanel" class="panel hidden">
       <div class="panelHeader">
         <h2>Recent entries</h2>
@@ -100,7 +99,7 @@
           <input id="currencyFrom" type="date">
           <button id="saveCurrency" class="primary small" type="button">Change</button>
         </div>
-        <p id="currencyWarning" class="warning hidden"></p>
+        <p id="currencyWarning" class="settingWarning hidden"></p>
         <div id="currencyHistory"></div>
       </section>
 
@@ -120,6 +119,22 @@
         <h3>Signed in</h3>
         <div class="settingRow"><span>as <b id="settingsWho"></b></span>
           <button id="signOut" class="danger small" type="button">Sign out</button></div>
+      </section>
+
+      <!-- Step 8.3: one-time clean-up of test entries before go-live (can be used again later if needed). -->
+      <section class="setting">
+        <h3>Clean up test entries</h3>
+        <p class="tip">Lists every entry made in the app or by hand (not the amounts that were in the sheet
+          before the app). Tick the test ones and undo them: the amount leaves the Track cell and the Log row
+          is marked Undone (never deleted).</p>
+        <button id="showCleanup" class="secondary small" type="button">Show all entries</button>
+        <div id="cleanupArea" class="hidden">
+          <div class="settingRow">
+            <button id="tickNone" class="secondary small" type="button">Untick all</button>
+            <button id="undoTicked" class="danger small" type="button" disabled>Undo ticked (0)</button>
+          </div>
+          <div id="cleanupList"></div>
+        </div>
       </section>
     </div>
   </div>

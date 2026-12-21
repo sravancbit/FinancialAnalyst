@@ -57,6 +57,9 @@ $('saveCurrency').addEventListener('click', changeCurrency);
 $('newCurrency').addEventListener('change', resetCurrencyConfirm);
 $('currencyFrom').addEventListener('change', resetCurrencyConfirm);
 $('syncNow').addEventListener('click', syncHandEditsNow);
+$('showCleanup').addEventListener('click', loadCleanup);
+$('tickNone').addEventListener('click', function () { cleanup.ticked = {}; drawCleanup(); });
+$('undoTicked').addEventListener('click', undoTicked);
 setUpMic();
 $('check').disabled = true;
 if (readSession()) startApp(); else showSignIn();
@@ -205,9 +208,9 @@ const micState = { phoneRecognition: null };
 
 function setUpMic() {
   const PhoneRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!PhoneRecognition) return; // keep the keyboard tip only
+  if (!PhoneRecognition) return; // keep the keyboard tip (placeholder) only
   $('mic').classList.remove('hidden');
-  $('micTip').textContent = 'Tap 🎤 Speak, say the expense, then pause - or type.';
+  $('sentence').placeholder = 'Tap 🎤 Speak (then pause) or type - e.g. dinner 45 and grab 12 yesterday';
 
   $('mic').addEventListener('click', function () {
     if (micState.phoneRecognition) { micState.phoneRecognition.stop(); return; } // tap again = stop now
@@ -750,4 +753,67 @@ function syncHandEditsNow() {
   button.textContent = 'Syncing…';
   const done = function () { button.disabled = false; button.textContent = 'Sync hand edits now'; };
   callServer('syncHandEditsNow', [], function (message) { done(); showBanner(message, 'good'); }, done);
+}
+
+// ---------------------------------------------------------------------------
+// Test-entry clean-up (Step 8.3, inside Settings): list every entry, tick the test ones, undo them in one go.
+// ---------------------------------------------------------------------------
+
+const cleanup = { entries: [], ticked: {} }; // ticked: { 'E-…': true }
+
+function loadCleanup() {
+  $('cleanupArea').classList.remove('hidden');
+  $('cleanupList').textContent = 'Loading…';
+  cleanup.ticked = {};
+  callServer('listEntriesForCleanup', [], function (entries) { cleanup.entries = entries; drawCleanup(); });
+}
+
+function drawCleanup() {
+  const list = $('cleanupList');
+  list.innerHTML = '';
+  if (!cleanup.entries.length) list.appendChild(make('p', 'tip', 'No entries - nothing to clean up.'));
+
+  cleanup.entries.forEach(function (entry) {
+    // A <label> makes the whole row tick the box when tapped.
+    const row = make('label', 'cleanupRow' + (cleanup.ticked[entry.id] ? ' ticked' : ''));
+    const box = make('input');
+    box.type = 'checkbox';
+    box.checked = Boolean(cleanup.ticked[entry.id]);
+    box.addEventListener('change', function () {
+      if (box.checked) cleanup.ticked[entry.id] = true; else delete cleanup.ticked[entry.id];
+      drawCleanup();
+    });
+    const text = make('div');
+    text.appendChild(make('div', 'entryMain', money(entry.sgdAmount) + ' · ' + labelOf(entry.category) + ' · ' + entry.expenseDate));
+    text.appendChild(make('div', 'entryDetail', entry.text));
+    text.appendChild(make('div', 'entryDetail', 'by ' + entry.loggedBy + ' · ' + entry.source + ' · added ' + entry.loggedAt + ' · ' + entry.id));
+    row.appendChild(box);
+    row.appendChild(text);
+    list.appendChild(row);
+  });
+
+  const count = Object.keys(cleanup.ticked).length;
+  const button = $('undoTicked');
+  button.disabled = count === 0;
+  button.classList.remove('confirming');
+  button.textContent = 'Undo ticked (' + count + ')';
+}
+
+/** First tap asks to confirm; second tap undoes all ticked entries on the server. */
+function undoTicked() {
+  const ids = Object.keys(cleanup.ticked);
+  const button = $('undoTicked');
+  if (!button.classList.contains('confirming')) {
+    button.classList.add('confirming');
+    button.textContent = 'Confirm undo of ' + ids.length;
+    return;
+  }
+  button.disabled = true;
+  button.textContent = 'Undoing ' + ids.length + '…';
+  callServer('undoEntriesForCleanup', [ids], function (result) {
+    const problems = result.problems.map(function (p) { return p.id + ': ' + p.error; }).join(' ');
+    showBanner('Undone ' + result.undone.length + ' of ' + ids.length + ' entries.' + (problems ? ' Not undone - ' + problems : ''),
+      problems ? 'bad' : 'good');
+    loadCleanup();
+  }, function () { drawCleanup(); });
 }

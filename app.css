@@ -36,7 +36,7 @@ body {
 }
 .hidden { display: none !important; }
 
-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
 h1 { font-size: 19px; margin: 0; }
 h2 { font-size: 17px; margin: 0; }
 
@@ -111,9 +111,13 @@ button:disabled { opacity: 0.45; cursor: default; }
 .signIn p { color: var(--muted); }
 #googleButton { display: inline-block; margin-top: 12px; }
 .who { color: var(--muted); font-size: 12px; }
-.headerRight { display: flex; gap: 6px; align-items: center; }
-/* Room for the iPhone notch / home bar when opened from the home screen */
-body { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(40px, env(safe-area-inset-bottom)); }
+.headerRight { display: flex; gap: 8px; align-items: center; }
+/* Undo / ⚙ at the top: big enough to tap easily */
+.topButton { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 16px; font-weight: 600; }
+#openSettings { font-size: 22px; padding: 4px 10px; }
+/* Room at the top and for the iPhone home bar. The page is NOT drawn under the status bar (no viewport-fit=cover):
+   iOS blurs anything there, which made the header text look blurred (owner, 21-Dec-2026). */
+body { padding-top: 12px; padding-bottom: max(40px, env(safe-area-inset-bottom)); }
 
 /* "✕ Remove" on a card: a small text button */
 .link { background: none; border: none; color: var(--bad); font-size: 12px; padding: 0 4px; }
@@ -128,7 +132,11 @@ body { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(40px
   font-size: 16px; /* stops the iPhone zooming in */ padding: 4px 6px; border-radius: 8px;
   border: 1px solid var(--line); background: var(--background); color: var(--text);
 }
-.warning { color: var(--warn); font-size: 13px; margin: 6px 0 0; }
+.settingWarning { color: var(--warn); font-size: 13px; margin: 6px 0 0; }
+/* Test-entry clean-up list (Step 8.3): the whole row is tappable to tick it */
+.cleanupRow { display: flex; gap: 8px; align-items: flex-start; padding: 7px 2px; border-top: 1px solid var(--line); }
+.cleanupRow input { width: 22px; height: 22px; flex-shrink: 0; margin-top: 1px; }
+.cleanupRow.ticked { background: var(--background); }
 
 /* "✨ Category suggested by Gemini" on a card */
 .gemini { margin-top: 4px; color: var(--accent); font-size: 13px; }
