@@ -34,6 +34,7 @@ const state = {
   lastDateInput: '',
   cards: [],
   nextKey: 1,
+  earlyCheck: null,    // Step 8.6: a Siri sentence read before start-up finished { sentence, keys, summary }
 };
 
 const $ = function (id) { return document.getElementById(id); };
@@ -68,19 +69,25 @@ function startApp() {
   $('who').textContent = readSession().userName;
   // Show what Siri heard straight away, so it is never lost even if the server is slow to answer.
   if (sentenceFromLink) $('sentence').value = sentenceFromLink;
+  // Step 8.6: a Siri sentence becomes a card AT ONCE from the phone's kept reader + keywords, without waiting
+  // for the server's start-up answer (which takes a few seconds: it also checks for hand edits).
+  const readAtOnce = sentenceFromLink ? checkSiriSentenceAtOnce(sentenceFromLink) : false;
   showBanner('Loading…', '');
   callServer('getStartupData', [], function (data) {
     state.categories = data.categories;
     state.firstDateInput = data.firstDateInput;
     state.lastDateInput = data.lastDateInput;
     state.readerData = data.reader;
-    loadPhoneReader(); // from the phone's own copy when it is current - so even a Siri sentence is read at once
+    keepReaderData(data.reader);
+    // From the phone's own copy when it is current; once ready, the Siri card is re-read with the fresh keywords.
+    loadPhoneReader(refreshEarlyCards);
     $('check').disabled = false;
+    if (readAtOnce) draw(); // the category buttons have arrived
     // Hand edits found in the sheet (shown to both users - owner, 21-Dec-2026).
     // + a one-time notice, e.g. the other user changed the default currency (Step 8.2).
     const message = [takeUnfinishedSaves(), data.notice, data.syncMessage].filter(Boolean).join(' ');
     if (message) showBanner(message, ''); else hideBanner();
-    if (sentenceFromLink) { $('sentence').value = sentenceFromLink; checkSentence(); }
+    if (sentenceFromLink && !readAtOnce) { $('sentence').value = sentenceFromLink; checkSentence(); }
   });
 }
 
@@ -127,6 +134,14 @@ function readSession() {
   } catch (problem) {
     return null;
   }
+}
+
+/** The server renewed the session (every use = 30 more days, owner 21-Dec-2026): keep the new date here too. */
+function keepSessionUntil(expiresAt) {
+  const session = readSession();
+  if (!session) return;
+  session.expiresAt = expiresAt;
+  localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
 }
 
 function signOut() {
@@ -176,6 +191,7 @@ function callServer(action, args, onSuccess, onFailure, attempt) {
   postToApi({ action: action, args: args, sessionToken: session.sessionToken })
     .then(function (answer) {
       if (answer.ok) {
+        if (answer.sessionExpiresAt) keepSessionUntil(answer.sessionExpiresAt);
         // A mistake in the page's own code while handling the answer is NOT a connection problem:
         // say what it is, and do not send the request again (it already worked on the server).
         try { onSuccess(answer.result); } catch (problem) { fail('Page problem: ' + problem.message + ' - please close the app and open it again.'); }
@@ -289,17 +305,77 @@ function showNewCards(expenses) {
 // ---------------------------------------------------------------------------
 const READER_STORAGE_KEY = 'expenseTrackerReader'; // { version, code }
 
-/** Uses the phone's copy of the reader if it is the current version, otherwise downloads it once. */
-function loadPhoneReader() {
+const READER_DATA_STORAGE_KEY = 'expenseTrackerReaderData'; // keywords etc. from the last start-up (Step 8.6)
+
+/**
+ * Uses the phone's copy of the reader if it is the current version, otherwise downloads it once.
+ * whenReady (optional) is called once the reader is running.
+ */
+function loadPhoneReader(whenReady) {
   const wanted = state.readerData && state.readerData.version;
   if (!wanted) return;
-  let kept = null;
-  try { kept = JSON.parse(localStorage.getItem(READER_STORAGE_KEY) || 'null'); } catch (problem) { kept = null; }
-  if (kept && kept.version === wanted && startReader(kept.code)) return;
+  const kept = readKept(READER_STORAGE_KEY);
+  if (kept && kept.version === wanted && startReader(kept.code)) { if (whenReady) whenReady(); return; }
   callServer('getPhoneReader', [], function (download) {
     if (!startReader(download.code)) return;
     try { localStorage.setItem(READER_STORAGE_KEY, JSON.stringify(download)); } catch (problem) { /* phone storage full: download again next time */ }
+    if (whenReady) whenReady();
   });
+}
+
+/** Something kept on the phone (localStorage), or null. */
+function readKept(key) {
+  try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (problem) { return null; }
+}
+
+/** Keeps the start-up's keywords etc. on the phone, so the next Siri sentence can be read before the server answers. */
+function keepReaderData(readerData) {
+  if (!readerData) return;
+  try { localStorage.setItem(READER_DATA_STORAGE_KEY, JSON.stringify(readerData)); } catch (problem) { /* storage full: no instant card next time */ }
+}
+
+/**
+ * Step 8.6 (owner, 21-Dec-2026): reads the Siri sentence straight away with the reader and keywords kept on the
+ * phone from last time. Returns false (the sentence is then checked after start-up, as before) when they are
+ * missing or do not belong together. The cards are re-checked with the fresh data by refreshEarlyCards.
+ */
+function checkSiriSentenceAtOnce(sentence) {
+  const keptReader = readKept(READER_STORAGE_KEY);
+  const keptData = readKept(READER_DATA_STORAGE_KEY);
+  if (!keptReader || !keptData || keptReader.version !== keptData.version) return false;
+  if (!startReader(keptReader.code)) return false;
+  state.readerData = keptData;
+  const expenses = readOnPhone(sentence);
+  if (!expenses) return false;
+  showNewCards(expenses);
+  state.earlyCheck = { sentence: sentence, keys: state.cards.slice(0, expenses.length).map(function (card) { return card.key; }), summary: readingSummary(expenses) };
+  fillInFromServer(true); // rates now; Gemini only after the fresh keywords (they may already know the word)
+  return true;
+}
+
+/**
+ * Once the fresh start-up data is in: reads the Siri sentence again. Only if the result is different (e.g. a new
+ * keyword) AND nobody has touched those cards yet, they are quietly replaced (owner, 21-Dec-2026).
+ */
+function refreshEarlyCards() {
+  const early = state.earlyCheck;
+  state.earlyCheck = null;
+  if (!early) return;
+  const fresh = readOnPhone(early.sentence);
+  if (fresh && readingSummary(fresh) !== early.summary) {
+    const cards = early.keys.map(function (key) { return state.cards.find(function (card) { return card.key === key; }); });
+    const untouched = cards.every(function (card) { return card && card.status === 'open' && !card.touched && !card.editing; });
+    if (untouched) {
+      state.cards = state.cards.filter(function (card) { return early.keys.indexOf(card.key) === -1; });
+      showNewCards(fresh);
+    }
+  }
+  fillInFromServer(); // now Gemini too, for any card still without a category
+}
+
+/** What matters in a reading, to tell whether a fresh reading differs. */
+function readingSummary(expenses) {
+  return JSON.stringify(expenses.map(function (e) { return [e.amount, e.currency, e.category, e.date, e.note, e.error || '']; }));
 }
 
 /** Turns the reader code into functions. Returns false (and the page keeps using the server) if it fails. */
@@ -350,8 +426,11 @@ function applyRate(expense, rate) {
   expense.waitingForRate = false;
 }
 
-/** For the cards just read on the phone: fetch missing exchange rates and ask Gemini where no keyword matched. */
-function fillInFromServer() {
+/**
+ * For the cards just read on the phone: fetch missing exchange rates and ask Gemini where no keyword matched.
+ * ratesOnly: leave Gemini for later (an early Siri card - refreshEarlyCards calls this again).
+ */
+function fillInFromServer(ratesOnly) {
   state.cards.forEach(function (card) {
     const expense = card.expense;
     if (expense.waitingForRate && !expense.rateAsked) {
@@ -366,7 +445,7 @@ function fillInFromServer() {
         draw();
       });
     }
-    if (expense.askingGemini && !expense.geminiAsked) {
+    if (expense.askingGemini && !expense.geminiAsked && !ratesOnly) {
       expense.geminiAsked = true;
       callServer('suggestCategoryForPage', [expense], function (answer) {
         expense.askingGemini = false;
@@ -618,6 +697,7 @@ function drawCategoryButtons(card) {
     tags.appendChild(makeButton(category.label, 'tag' + (chosen ? ' chosen' : ''), function () {
       if (chosen || card.status !== 'open') return;
       card.expense.category = category.name;
+      card.touched = true; // picked by hand: never replaced by refreshEarlyCards
       card.expense.categoryReason = 'You chose it';
       card.expense.categorySource = 'user'; // no longer Gemini's suggestion
       draw();
@@ -632,6 +712,7 @@ function drawCategoryButtons(card) {
 
 /** Sends a changed amount or date to the server, which recalculates SGD and the budget month. */
 function updateCard(card, changes) {
+  card.touched = true;
   card.status = 'busy';
   draw();
   callServer('updateCardForPage', [card.expense, changes], function (updated) {
