@@ -15,7 +15,6 @@
  *     replaces - for 'edit': the ID of the entry being changed
  *     status   - 'open' | 'busy' (amount/date being recalculated) | 'sending' (being saved: shown as "Done",
  *                the server is still finishing - Step 8.5) | 'saved' (the server answered: really saved)
- *                | 'undoing' / 'undone' (Undo tapped on the saved card)
  *     auto, autoTried - saved automatically (no Confirm - owner 21-Dec-2026) / an automatic save was tried
  *     touched  - changed by hand (category tapped, amount/date changed): never saved or replaced automatically
  *     saveError - why the last save failed (shown in red; the card is open again to retry)
@@ -294,7 +293,7 @@ function showNewCards(expenses) {
   const newCards = expenses.map(function (expense, index) {
     return makeCard(expense, 'new', null, index + 1, expenses.length);
   });
-  // Saved (or undone) cards are cleared when a new sentence is checked; cards still waiting stay, below the new ones.
+  // Saved cards are cleared when a new sentence is checked; cards still waiting stay, below the new ones.
   const waiting = state.cards.filter(function (card) { return !isFinished(card); });
   state.cards = newCards.concat(waiting);
   draw();
@@ -490,8 +489,8 @@ function removeCard(key) { state.cards = state.cards.filter(function (card) { re
 /** A card that can be saved: not saved yet, no error. */
 function isWaiting(card) { return !isFinished(card) && !card.expense.error; }
 
-/** Saved, or saved and then undone on the card: nothing more to do with it. */
-function isFinished(card) { return card.status === 'saved' || card.status === 'undoing' || card.status === 'undone'; }
+/** Saved: nothing more to do with it. */
+function isFinished(card) { return card.status === 'saved'; }
 
 // ---------------------------------------------------------------------------
 // Drawing
@@ -528,7 +527,7 @@ function draw() {
  */
 function drawProgress() {
   const counted = state.cards.filter(function (card) {
-    return card.mode === 'new' && !card.expense.error && card.status !== 'undoing' && card.status !== 'undone';
+    return card.mode === 'new' && !card.expense.error;
   });
   // Confirmed = saved, or sent and still saving in the background (Step 8.5).
   const sending = counted.filter(function (card) { return card.status === 'sending'; }).length;
@@ -582,12 +581,6 @@ function drawCard(card) {
     return box;
   }
 
-  // Undo tapped on a saved card: "Undone" at once, like Remove on the Entries tab.
-  if (card.status === 'undoing' || card.status === 'undone') {
-    box.classList.add('sending');
-    box.appendChild(make('div', 'details', '↩ Undone · ' + money(expense.sgdForSheet) + ' · ' + labelOf(expense.category) + '  (' + card.savedId + ')'));
-    return box;
-  }
 
   // Saved (the server confirmed it): one short line, the month total, and how long it took (for testing).
   if (card.status === 'saved') {
@@ -597,9 +590,7 @@ function drawCard(card) {
       (card.auto ? ' · automatically' : '')));
     box.appendChild(make('div', 'details', card.summary));
     if (card.timings) box.appendChild(make('div', 'details', 'Server steps: ' + card.timings));
-    if (card.auto) box.appendChild(make('div', 'details', 'Saved automatically. If it is wrong, tap Undo, or remove it later from the 📋 Entries tab.'));
-    if (card.undoError) box.appendChild(make('div', 'error', 'Not undone: ' + card.undoError));
-    box.appendChild(drawUndoButton(card));
+    if (card.auto) box.appendChild(make('div', 'details', 'Saved automatically. If it is wrong, remove it from the 📋 Entries tab.'));
     return box;
   }
 
@@ -786,7 +777,7 @@ function confirmAll() {
 
 /**
  * Saves cards: one card with saveCard, several in ONE request. auto = saved without a tap (shown as
- * "saved automatically", with the hint that it can be undone).
+ * "saved automatically", with where to remove a wrong one).
  */
 function sendCards(cards, auto) {
   cards.forEach(function (card) { card.autoTried = true; card.auto = auto; });
@@ -872,7 +863,7 @@ function takeUnfinishedSaves() {
 //   - Gemini suggested it with LOW confidence, or
 //   - the sentence has a problem (no amount, date outside the budget year, …: shown, nothing saved).
 // Everything else is saved at once, also several expenses in one sentence and other currencies (once today's
-// rate is in). Each saved card has an Undo button; entries can also be removed later from the Entries tab.
+// rate is in). A wrong entry is removed from the Entries tab (owner: no Undo button on the card).
 // A card that was asked about is confirmed by hand, as before; a failed automatic save is not tried again by
 // itself (the card opens with the reason and a Confirm button).
 // ---------------------------------------------------------------------------
@@ -885,30 +876,6 @@ function cardsToSaveAutomatically() {
       !expense.error && expense.category && !expense.waitingForRate && !expense.askingGemini &&
       !(expense.categorySource === 'gemini' && expense.geminiConfidence === 'low');
   });
-}
-
-/** "Undo" on a saved card: two taps (like Remove), then "Undone" at once; the server finishes it. */
-function drawUndoButton(card) {
-  const undo = makeButton(card.confirmingUndo ? 'Confirm undo' : 'Undo', 'danger small', function () {
-    if (!card.confirmingUndo) { card.confirmingUndo = true; draw(); return; }
-    card.confirmingUndo = false;
-    card.undoError = '';
-    card.status = 'undoing';
-    const what = money(card.expense.sgdForSheet) + ' ' + labelOf(card.expense.category);
-    const unfinishedKey = rememberUnfinished('undoing ' + what);
-    draw();
-    callServer('removeEntry', [card.savedId], function () {
-      forgetUnfinished(unfinishedKey);
-      card.status = 'undone';
-      draw();
-    }, function (problem) {
-      forgetUnfinished(unfinishedKey);
-      card.status = 'saved';
-      card.undoError = problem.message;
-      draw();
-    });
-  });
-  return undo;
 }
 
 /** New cards that can be confirmed now (a category is picked). */
