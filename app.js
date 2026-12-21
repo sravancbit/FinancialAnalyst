@@ -36,6 +36,7 @@ const $ = function (id) { return document.getElementById(id); };
 // Start-up: signed in already (session on this phone)? Then start; otherwise show "Sign in with Google".
 // ---------------------------------------------------------------------------
 const SESSION_STORAGE_KEY = 'expenseTrackerSession';
+const SPEECH_LANGUAGE = 'en-IN'; // English (India) speech model - better for Indian accents (owner, 21-Dec-2026)
 const sentenceFromLink = new URLSearchParams(window.location.search).get('say') || '';
 if (sentenceFromLink) history.replaceState(null, '', window.location.pathname); // so a reload does not log it twice
 
@@ -118,7 +119,9 @@ function signOut() {
  * that keeps it a "simple" request, which Google's servers accept from another website.
  */
 function postToApi(body) {
-  return fetch(CONFIG.apiUrl, { method: 'POST', body: JSON.stringify(body) })
+  // keepalive: the request is still sent and finished if the app is closed or put away right after a tap
+  // (owner, 21-Dec-2026: "if the button is clicked and he comes out of the app, it should still be processed").
+  return fetch(CONFIG.apiUrl, { method: 'POST', body: JSON.stringify(body), keepalive: true })
     .then(function (response) { return response.json(); });
 }
 
@@ -143,13 +146,17 @@ function callServer(action, args, onSuccess, onFailure) {
 // Messages
 // ---------------------------------------------------------------------------
 
-/** kind: '' (neutral), 'good' or 'bad'. */
+/** kind: '' (neutral), 'good' or 'bad'. Shown on the main screen, and also in the Recent panel when it is open. */
 function showBanner(text, kind) {
-  const banner = $('banner');
-  banner.textContent = text;
-  banner.className = 'banner' + (kind ? ' ' + kind : '');
+  ['banner', 'recentMessage'].forEach(function (id) {
+    $(id).textContent = text;
+    $(id).className = 'banner' + (kind ? ' ' + kind : '');
+  });
 }
-function hideBanner() { $('banner').className = 'banner hidden'; }
+function hideBanner() {
+  $('banner').className = 'banner hidden';
+  $('recentMessage').className = 'banner hidden';
+}
 
 // ---------------------------------------------------------------------------
 // Voice: the 🎤 button is shown only if this browser offers speech recognition. If the page is not allowed
@@ -161,28 +168,54 @@ function setUpMic() {
   if (!Recognition) return; // keep the keyboard tip only
   const mic = $('mic');
   mic.classList.remove('hidden');
-  $('micTip').textContent = 'Tap 🎤 Speak, or type.';
+  $('micTip').textContent = 'Tap 🎤 Speak, talk, then pause - or type.';
+
+  let recognition = null; // the one listening now (null when not listening)
+  let heard = '';
 
   mic.addEventListener('click', function () {
-    const recognition = new Recognition();
-    recognition.interimResults = false;
+    // Tapping again while listening = stop now and use what was heard.
+    if (recognition) { recognition.stop(); return; }
+
+    stopAutoCheck();
+    heard = '';
+    recognition = new Recognition();
+    recognition.lang = SPEECH_LANGUAGE;
+    // Words are shown while you speak. iPhone Safari often never marks the words "final", so we keep the
+    // latest words ourselves and use them when listening ends (that was why the 🎤 only worked once).
+    recognition.interimResults = true;
+    recognition.continuous = false;
     recognition.maxAlternatives = 1;
-    mic.classList.add('listening');
-    mic.textContent = '🎤 Listening…';
+
     recognition.onresult = function (event) {
-      $('sentence').value = event.results[0][0].transcript;
-      checkSentence();
+      heard = Array.from(event.results).map(function (result) { return result[0].transcript; }).join(' ').trim();
+      $('sentence').value = heard;
     };
     recognition.onerror = function (event) {
-      if (['not-allowed', 'service-not-allowed', 'audio-capture'].includes(event.error)) {
-        mic.classList.add('hidden');
-        $('micTip').textContent = 'Voice is blocked on this page - tap the 🎤 on your keyboard to speak instead.';
-      } else if (event.error !== 'no-speech' && event.error !== 'aborted') {
-        showBanner('Voice problem: ' + event.error + '. You can also type, or use the keyboard 🎤.', 'bad');
+      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+        showBanner('The microphone is not allowed for this page. On iPhone: Settings → Safari → Microphone → Allow, ' +
+          'and Settings → Siri → "Siri & Dictation" must be on.', 'bad');
+      } else if (event.error === 'no-speech') {
+        showBanner('Did not hear anything - tap 🎤 and try again, a little closer to the phone.', '');
+      } else if (event.error !== 'aborted') {
+        showBanner('Voice problem: ' + event.error + '. Please try again, or type.', 'bad');
       }
     };
-    recognition.onend = function () { mic.classList.remove('listening'); mic.textContent = '🎤 Speak'; };
-    recognition.start();
+    recognition.onend = function () {
+      recognition = null;
+      mic.classList.remove('listening');
+      mic.textContent = '🎤 Speak';
+      if (heard) { $('sentence').value = heard; checkSentence(); }
+    };
+
+    try {
+      recognition.start();
+      mic.classList.add('listening');
+      mic.textContent = '■ Stop';
+    } catch (problem) {
+      recognition = null;
+      showBanner('Could not start the microphone: ' + problem.message, 'bad');
+    }
   });
 }
 
@@ -334,7 +367,12 @@ function drawCard(card) {
   // Top line: what it is, and the buttons.
   const top = make('div', 'cardTop');
   const what = make('div');
-  what.appendChild(make('div', 'cardTitle', title));
+  // Title + "✕ Remove": drop this card without saving it (owner, 21-Dec-2026).
+  const titleLine = make('div', 'cardTitle', title + '  ');
+  if (card.mode === 'new' && card.status === 'open') {
+    titleLine.appendChild(makeButton('✕ Remove', 'link', function () { removeCard(card.key); }));
+  }
+  what.appendChild(titleLine);
   if (hasAmount) {
     const amountLine = make('div', 'amount', money(expense.sgdForSheet) + ' ');
     if (expense.category) amountLine.appendChild(make('span', 'category', labelOf(expense.category)));
@@ -514,8 +552,9 @@ function openRecent() {
   loadRecent();
 }
 
+/** Loads the list. The old list stays on screen until the new one arrives (no "Loading…" flicker after an undo). */
 function loadRecent() {
-  $('recentList').textContent = 'Loading…';
+  if (!$('recentList').children.length) $('recentList').textContent = 'Loading…';
   callServer('listUndoableEntries', [], drawRecent);
 }
 
@@ -538,12 +577,16 @@ function drawRecent(entries) {
         undo.textContent = 'Confirm undo';
         return;
       }
+      // Shown as undone straight away; the server finishes it even if the app is closed (keepalive).
       undo.disabled = true;
       undo.textContent = 'Undoing…';
-      callServer('undoEntry', [entry.id], function () {
-        showBanner('Undone: ' + money(entry.sgdAmount) + ' ' + labelOf(entry.category) + ' (' + entry.id + ')', 'good');
-        loadRecent();
-      }, function () { loadRecent(); });
+      box.classList.add('fading');
+      callServer('undoEntry', [entry.id], function (result) {
+        box.remove();
+        showBanner('Undone: ' + money(entry.sgdAmount) + ' ' + labelOf(entry.category) + ' (' + entry.id + ')' +
+          (result.logOnly ? ' - the amount had already been removed from the sheet, so only the Log was updated.' : ''), 'good');
+        loadRecent(); // fills the list back up to 10
+      }, function () { box.classList.remove('fading'); undo.disabled = false; undo.textContent = 'Undo'; undo.classList.remove('confirming'); });
     });
     buttons.appendChild(undo);
     box.appendChild(buttons);

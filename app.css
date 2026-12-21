@@ -114,3 +114,8 @@ button:disabled { opacity: 0.45; cursor: default; }
 .headerRight { display: flex; gap: 6px; align-items: center; }
 /* Room for the iPhone notch / home bar when opened from the home screen */
 body { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(40px, env(safe-area-inset-bottom)); }
+
+/* "✕ Remove" on a card: a small text button */
+.link { background: none; border: none; color: var(--bad); font-size: 12px; padding: 0 4px; }
+/* A recent entry being undone */
+.entry.fading { opacity: 0.45; }
