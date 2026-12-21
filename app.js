@@ -26,6 +26,7 @@ const state = {
   categories: [],      // [{ name, label }] from the server
   firstDateInput: '',  // limits for the date picker (the budget year)
   lastDateInput: '',
+  geminiListens: false, // true when the server has a Gemini key: the 🎤 records and Gemini transcribes
   cards: [],
   nextKey: 1,
 };
@@ -60,6 +61,7 @@ function startApp() {
     state.categories = data.categories;
     state.firstDateInput = data.firstDateInput;
     state.lastDateInput = data.lastDateInput;
+    state.geminiListens = Boolean(data.geminiListens);
     $('check').disabled = false;
     // Hand edits found in the sheet (shown to both users - owner, 21-Dec-2026).
     if (data.syncMessage) showBanner(data.syncMessage, ''); else hideBanner();
@@ -121,7 +123,9 @@ function signOut() {
 function postToApi(body) {
   // keepalive: the request is still sent and finished if the app is closed or put away right after a tap
   // (owner, 21-Dec-2026: "if the button is clicked and he comes out of the app, it should still be processed").
-  return fetch(CONFIG.apiUrl, { method: 'POST', body: JSON.stringify(body), keepalive: true })
+  // Browsers allow keepalive only for small requests (64 KB), so voice clips are sent without it.
+  const text = JSON.stringify(body);
+  return fetch(CONFIG.apiUrl, { method: 'POST', body: text, keepalive: text.length < 60000 })
     .then(function (response) { return response.json(); });
 }
 
@@ -159,64 +163,98 @@ function hideBanner() {
 }
 
 // ---------------------------------------------------------------------------
-// Voice: the 🎤 button is shown only if this browser offers speech recognition. If the page is not allowed
-// to use the microphone, the button hides itself and the keyboard's own 🎤 (dictation) is suggested.
+// Voice (owner, 21-Dec-2026). The 🎤 button:
+//   - "Gemini listens" when the server has a Gemini key: records a short clip (voice.js), Gemini writes it down.
+//     Much better with Indian accents and noise. Recording stops by itself after a pause, or tap ■ Stop.
+//   - otherwise the phone's own speech recognition, English (India).
+// Either way the text then goes into the box and is checked straight away.
 // ---------------------------------------------------------------------------
 
+const micState = { recorder: null, phoneRecognition: null, busy: false };
+
 function setUpMic() {
-  const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!Recognition) return; // keep the keyboard tip only
-  const mic = $('mic');
-  mic.classList.remove('hidden');
-  $('micTip').textContent = 'Tap 🎤 Speak, talk, then pause - or type.';
+  const canRecord = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  const PhoneRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!canRecord && !PhoneRecognition) return; // keep the keyboard tip only
+  $('mic').classList.remove('hidden');
+  $('micTip').textContent = 'Tap 🎤 Speak, say the expense, then pause - or type.';
 
-  let recognition = null; // the one listening now (null when not listening)
-  let heard = '';
-
-  mic.addEventListener('click', function () {
-    // Tapping again while listening = stop now and use what was heard.
-    if (recognition) { recognition.stop(); return; }
-
+  $('mic').addEventListener('click', function () {
+    if (micState.busy) return;                                            // still writing down the last clip
+    if (micState.recorder) { micState.recorder.stop(); return; }          // tap again = stop now
+    if (micState.phoneRecognition) { micState.phoneRecognition.stop(); return; }
     stopAutoCheck();
-    heard = '';
-    recognition = new Recognition();
-    recognition.lang = SPEECH_LANGUAGE;
-    // Words are shown while you speak. iPhone Safari often never marks the words "final", so we keep the
-    // latest words ourselves and use them when listening ends (that was why the 🎤 only worked once).
-    recognition.interimResults = true;
-    recognition.continuous = false;
-    recognition.maxAlternatives = 1;
-
-    recognition.onresult = function (event) {
-      heard = Array.from(event.results).map(function (result) { return result[0].transcript; }).join(' ').trim();
-      $('sentence').value = heard;
-    };
-    recognition.onerror = function (event) {
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        showBanner('The microphone is not allowed for this page. On iPhone: Settings → Safari → Microphone → Allow, ' +
-          'and Settings → Siri → "Siri & Dictation" must be on.', 'bad');
-      } else if (event.error === 'no-speech') {
-        showBanner('Did not hear anything - tap 🎤 and try again, a little closer to the phone.', '');
-      } else if (event.error !== 'aborted') {
-        showBanner('Voice problem: ' + event.error + '. Please try again, or type.', 'bad');
-      }
-    };
-    recognition.onend = function () {
-      recognition = null;
-      mic.classList.remove('listening');
-      mic.textContent = '🎤 Speak';
-      if (heard) { $('sentence').value = heard; checkSentence(); }
-    };
-
-    try {
-      recognition.start();
-      mic.classList.add('listening');
-      mic.textContent = '■ Stop';
-    } catch (problem) {
-      recognition = null;
-      showBanner('Could not start the microphone: ' + problem.message, 'bad');
-    }
+    if (state.geminiListens && canRecord) listenWithGemini();
+    else if (PhoneRecognition) listenWithPhone(PhoneRecognition);
   });
+}
+
+function setMicButton(text, listening) {
+  $('mic').textContent = text;
+  $('mic').classList.toggle('listening', listening);
+}
+
+/** Records a clip and asks Gemini (through the API) what was said. */
+function listenWithGemini() {
+  setMicButton('■ Stop (listening…)', true);
+  recordVoice(function (clip) {
+    micState.recorder = null;
+    if (!clip) { setMicButton('🎤 Speak', false); showBanner('Did not hear anything - tap 🎤 and try again.', ''); return; }
+    micState.busy = true;
+    setMicButton('Writing it down…', false);
+    callServer('transcribeSpeech', [clip], function (answer) {
+      micState.busy = false;
+      setMicButton('🎤 Speak', false);
+      if (!answer.text) { showBanner('Could not make out what was said - please try again.', ''); return; }
+      $('sentence').value = answer.text;
+      checkSentence();
+    }, function () { micState.busy = false; setMicButton('🎤 Speak', false); });
+  }).then(function (recorder) {
+    micState.recorder = recorder;
+  }).catch(function () {
+    setMicButton('🎤 Speak', false);
+    showBanner('The microphone is not allowed for this page. On iPhone: Settings → Safari → Microphone → Allow.', 'bad');
+  });
+}
+
+/** The phone's own speech recognition (used when Gemini is not set up). */
+function listenWithPhone(PhoneRecognition) {
+  let heard = '';
+  const recognition = new PhoneRecognition();
+  recognition.lang = SPEECH_LANGUAGE;
+  // Words are shown while you speak. iPhone Safari often never marks the words "final", so we keep the
+  // latest words ourselves and use them when listening ends (that was why the 🎤 only worked once).
+  recognition.interimResults = true;
+  recognition.continuous = false;
+  recognition.maxAlternatives = 1;
+
+  recognition.onresult = function (event) {
+    heard = Array.from(event.results).map(function (result) { return result[0].transcript; }).join(' ').trim();
+    $('sentence').value = heard;
+  };
+  recognition.onerror = function (event) {
+    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+      showBanner('The microphone is not allowed for this page. On iPhone: Settings → Safari → Microphone → Allow, ' +
+        'and Settings → Siri → "Siri & Dictation" must be on.', 'bad');
+    } else if (event.error === 'no-speech') {
+      showBanner('Did not hear anything - tap 🎤 and try again, a little closer to the phone.', '');
+    } else if (event.error !== 'aborted') {
+      showBanner('Voice problem: ' + event.error + '. Please try again, or type.', 'bad');
+    }
+  };
+  recognition.onend = function () {
+    micState.phoneRecognition = null;
+    setMicButton('🎤 Speak', false);
+    if (heard) { $('sentence').value = heard; checkSentence(); }
+  };
+
+  try {
+    recognition.start();
+    micState.phoneRecognition = recognition;
+    setMicButton('■ Stop', true);
+  } catch (problem) {
+    showBanner('Could not start the microphone: ' + problem.message, 'bad');
+  }
 }
 
 // ---------------------------------------------------------------------------
