@@ -79,6 +79,7 @@ function startApp() {
     state.lastDateInput = data.lastDateInput;
     state.readerData = data.reader;
     keepReaderData(data.reader);
+    keepCategories(data);
     // From the phone's own copy when it is current; once ready, the Siri card is re-read with the fresh keywords.
     loadPhoneReader(refreshEarlyCards);
     $('check').disabled = false;
@@ -306,6 +307,7 @@ function showNewCards(expenses) {
 const READER_STORAGE_KEY = 'expenseTrackerReader'; // { version, code }
 
 const READER_DATA_STORAGE_KEY = 'expenseTrackerReaderData'; // keywords etc. from the last start-up (Step 8.6)
+const CATEGORIES_STORAGE_KEY = 'expenseTrackerCategories';   // category buttons + date limits from the last start-up
 
 /**
  * Uses the phone's copy of the reader if it is the current version, otherwise downloads it once.
@@ -335,6 +337,17 @@ function keepReaderData(readerData) {
 }
 
 /**
+ * Keeps the category buttons (names + short labels such as "Fashion") and the date limits on the phone, so an
+ * instant Siri card shows its category and buttons straight away too (owner test: they waited for the server).
+ */
+function keepCategories(data) {
+  try {
+    localStorage.setItem(CATEGORIES_STORAGE_KEY, JSON.stringify({
+      categories: data.categories, firstDateInput: data.firstDateInput, lastDateInput: data.lastDateInput }));
+  } catch (problem) { /* storage full: buttons appear after start-up instead */ }
+}
+
+/**
  * Step 8.6 (owner, 21-Dec-2026): reads the Siri sentence straight away with the reader and keywords kept on the
  * phone from last time. Returns false (the sentence is then checked after start-up, as before) when they are
  * missing or do not belong together. The cards are re-checked with the fresh data by refreshEarlyCards.
@@ -342,9 +355,13 @@ function keepReaderData(readerData) {
 function checkSiriSentenceAtOnce(sentence) {
   const keptReader = readKept(READER_STORAGE_KEY);
   const keptData = readKept(READER_DATA_STORAGE_KEY);
-  if (!keptReader || !keptData || keptReader.version !== keptData.version) return false;
+  const keptCategories = readKept(CATEGORIES_STORAGE_KEY);
+  if (!keptReader || !keptData || !keptCategories || keptReader.version !== keptData.version) return false;
   if (!startReader(keptReader.code)) return false;
   state.readerData = keptData;
+  state.categories = keptCategories.categories;
+  state.firstDateInput = keptCategories.firstDateInput;
+  state.lastDateInput = keptCategories.lastDateInput;
   const expenses = readOnPhone(sentence);
   if (!expenses) return false;
   showNewCards(expenses);
