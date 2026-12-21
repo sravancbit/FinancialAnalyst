@@ -213,9 +213,19 @@ function hideBanner() {
 // Voice (owner, 21-Dec-2026): the 🎤 uses the phone's own speech recognition, English (India) model.
 // (A "Gemini listens" version was tried and dropped: Gemini is kept only as the category fallback, free tier.)
 // The text goes into the box and is checked straight away.
+//
+// iPhone Safari's speech service sometimes fails on the second go without saying anything (owner test: the
+// button showed "■ Stop" but nothing was heard, and Stop did not help). So, every time:
+//   - the previous listener is shut down fully (abort) before a new one starts;
+//   - the page resets the button itself - it never waits for the phone to say "ended";
+//   - if listening has not started within MIC_START_SECONDS, or nothing is heard within MIC_LISTEN_SECONDS,
+//     the page stops, says so, and the button is ready again;
+//   - events from an older listener are ignored (each start gets its own number).
 // ---------------------------------------------------------------------------
 
-const micState = { phoneRecognition: null };
+const MIC_START_SECONDS = 3;   // the phone must start listening within this time
+const MIC_LISTEN_SECONDS = 10; // ... and hear some words within this time
+const micState = { recognition: null, heard: '', session: 0, startTimer: null, listenTimer: null };
 
 function setUpMic() {
   const PhoneRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -224,7 +234,7 @@ function setUpMic() {
   $('sentence').placeholder = 'Tap 🎤 Speak (then pause) or type - e.g. dinner 45 and grab 12 yesterday';
 
   $('mic').addEventListener('click', function () {
-    if (micState.phoneRecognition) { micState.phoneRecognition.stop(); return; } // tap again = stop now
+    if (micState.recognition) { finishListening(true, ''); return; } // tap again = stop now and use what was heard
     stopAutoCheck();
     listenWithPhone(PhoneRecognition);
   });
@@ -235,69 +245,107 @@ function setMicButton(text, listening) {
   $('mic').classList.toggle('listening', listening);
 }
 
-/** The phone's own speech recognition. */
+/** The phone's own speech recognition: a brand-new listener each time. */
 function listenWithPhone(PhoneRecognition) {
-  let heard = '';
+  shutDownListener();
+  const session = ++micState.session;
+  const isCurrent = function () { return session === micState.session; }; // false for an old listener's events
   const recognition = new PhoneRecognition();
   recognition.lang = SPEECH_LANGUAGE;
   // Words are shown while you speak. iPhone Safari often never marks the words "final", so we keep the
-  // latest words ourselves and use them when listening ends (that was why the 🎤 only worked once).
+  // latest words ourselves and use them when listening ends.
   recognition.interimResults = true;
   recognition.continuous = false;
   recognition.maxAlternatives = 1;
 
+  const started = function () { if (isCurrent()) clearTimeout(micState.startTimer); };
+  recognition.onstart = started;
+  recognition.onaudiostart = started;
   recognition.onresult = function (event) {
-    heard = Array.from(event.results).map(function (result) { return result[0].transcript; }).join(' ').trim();
-    $('sentence').value = heard;
+    if (!isCurrent()) return;
+    clearTimeout(micState.listenTimer);
+    micState.heard = Array.from(event.results).map(function (result) { return result[0].transcript; }).join(' ').trim();
+    $('sentence').value = micState.heard;
   };
   recognition.onerror = function (event) {
-    if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-      showBanner('The microphone is not allowed for this page. On iPhone: Settings → Safari → Microphone → Allow, ' +
-        'and Settings → Siri → "Siri & Dictation" must be on.', 'bad');
-    } else if (event.error === 'no-speech') {
-      showBanner('Did not hear anything - tap 🎤 and try again, a little closer to the phone.', '');
-    } else if (event.error !== 'aborted') {
-      showBanner('Voice problem: ' + event.error + '. Please try again, or type.', 'bad');
-    }
+    if (!isCurrent()) return;
+    finishListening(false, micProblemText(event.error));
   };
   recognition.onend = function () {
-    micState.phoneRecognition = null;
-    setMicButton('🎤 Speak', false);
-    if (heard) { $('sentence').value = heard; checkSentence(); }
+    if (isCurrent()) finishListening(true, '');
   };
 
+  micState.recognition = recognition;
+  micState.heard = '';
+  setMicButton('■ Stop', true);
+  micState.startTimer = setTimeout(function () {
+    finishListening(false, 'The microphone did not start. Tap 🎤 again, or use the keyboard\'s 🎤.');
+  }, MIC_START_SECONDS * 1000);
+  micState.listenTimer = setTimeout(function () {
+    finishListening(true, 'Did not hear anything. Tap 🎤 again, or use the keyboard\'s 🎤.');
+  }, MIC_LISTEN_SECONDS * 1000);
   try {
     recognition.start();
-    micState.phoneRecognition = recognition;
-    setMicButton('■ Stop', true);
   } catch (problem) {
-    showBanner('Could not start the microphone: ' + problem.message, 'bad');
+    finishListening(false, 'Could not start the microphone (' + problem.message + '). Tap 🎤 again, or use the keyboard\'s 🎤.');
   }
+}
+
+/**
+ * Ends listening and makes the button ready again, at once. useHeard: check the words heard so far.
+ * problem: a message for the banner ('' = none; not shown when words were heard and are being checked).
+ */
+function finishListening(useHeard, problem) {
+  const heard = micState.heard;
+  shutDownListener();
+  setMicButton('🎤 Speak', false);
+  if (useHeard && heard) { $('sentence').value = heard; checkSentence(); return; }
+  if (problem) showBanner(problem, 'bad');
+}
+
+/** Stops the current listener (if any) for good and forgets it; its later events are ignored. */
+function shutDownListener() {
+  clearTimeout(micState.startTimer);
+  clearTimeout(micState.listenTimer);
+  const old = micState.recognition;
+  micState.recognition = null;
+  micState.heard = '';
+  micState.session++;
+  if (old) { try { old.abort(); } catch (problem) { /* already stopped */ } }
+}
+
+/** A plain message for a speech error from the phone. */
+function micProblemText(error) {
+  if (error === 'not-allowed' || error === 'service-not-allowed') {
+    return 'The microphone is not allowed for this page. On iPhone: Settings → Safari → Microphone → Allow, ' +
+      'and Settings → Siri → "Siri & Dictation" must be on.';
+  }
+  if (error === 'no-speech') return 'Did not hear anything. Tap 🎤 and try again, a little closer to the phone.';
+  if (error === 'audio-capture') {
+    return 'The microphone is busy (Siri or another app may still be using it). Wait a moment and tap 🎤 again, ' +
+      'or use the keyboard\'s 🎤.';
+  }
+  if (error === 'aborted') return '';
+  return 'Voice problem: ' + error + '. Tap 🎤 again, or type.';
 }
 
 // ---------------------------------------------------------------------------
 // Automatic check (owner, 21-Dec-2026): once the text has stopped changing for AUTO_CHECK_SECONDS,
-// it is checked without pressing Check. Every new letter or dictated word restarts the countdown.
+// it is checked without pressing Check. Every new letter or dictated word starts the wait again.
+// Owner 21-Dec-2026: 1.5 seconds (was 3).
 // ---------------------------------------------------------------------------
-const AUTO_CHECK_SECONDS = 3;
+const AUTO_CHECK_SECONDS = 1.5;
 let autoCheckTimer = null;
-let countdownTimer = null;
 
 function startAutoCheck() {
   stopAutoCheck();
   if (!$('sentence').value.trim()) return;
-  let left = AUTO_CHECK_SECONDS;
-  $('check').textContent = 'Checking in ' + left + '…';
-  countdownTimer = setInterval(function () {
-    left--;
-    if (left > 0) $('check').textContent = 'Checking in ' + left + '…';
-  }, 1000);
+  $('check').textContent = 'Checking…';
   autoCheckTimer = setTimeout(checkSentence, AUTO_CHECK_SECONDS * 1000);
 }
 
 function stopAutoCheck() {
   clearTimeout(autoCheckTimer);
-  clearInterval(countdownTimer);
   $('check').textContent = 'Check now';
 }
 
