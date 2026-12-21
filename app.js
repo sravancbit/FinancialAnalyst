@@ -26,6 +26,9 @@
 // Page state
 // ---------------------------------------------------------------------------
 const state = {
+  reader: null,        // Step 8.5: the sentence reader running on the phone (null = ask the server instead)
+  readerData: null,    // its data from the start-up: keywords, categoryNames, currencyHistory, version
+  rates: {},           // exchange rates to SGD already fetched this session: { USD: 1.35 }
   categories: [],      // [{ name, label }] from the server
   firstDateInput: '',  // limits for the date picker (the budget year)
   lastDateInput: '',
@@ -43,6 +46,7 @@ const SESSION_STORAGE_KEY = 'expenseTrackerSession';
 // when the connection drops - e.g. right after Siri hands over to Safari. Saves are never re-sent
 // automatically, so an expense can never be logged twice.
 const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'entryAsCard', 'listEntriesForDay',
+  'getPhoneReader', 'rateForPage', 'suggestCategoryForPage',
   'getSettings', 'listEntriesForCleanup'];
 const RETRY_WAIT_SECONDS = [1, 3]; // wait 1 s, then 3 s, before giving up
 // A request with no answer by then counts as failed. Changes get longer: undoing many entries at once takes time.
@@ -70,6 +74,8 @@ function startApp() {
     state.categories = data.categories;
     state.firstDateInput = data.firstDateInput;
     state.lastDateInput = data.lastDateInput;
+    state.readerData = data.reader;
+    loadPhoneReader(); // from the phone's own copy when it is current - so even a Siri sentence is read at once
     $('check').disabled = false;
     // Hand edits found in the sheet (shown to both users - owner, 21-Dec-2026).
     // + a one-time notice, e.g. the other user changed the default currency (Step 8.2).
@@ -303,21 +309,126 @@ function checkSentence() {
   stopAutoCheck();
   const sentence = $('sentence').value.trim();
   if (!sentence) { showBanner('Please say or type an expense first.', 'bad'); return; }
-  $('check').disabled = true;
   hideBanner();
+  // Step 8.5: read on the phone (milliseconds). Only if the reader is not available, ask the server.
+  const onPhone = readOnPhone(sentence);
+  if (onPhone) { showNewCards(onPhone); fillInFromServer(); return; }
+  $('check').disabled = true;
   callServer('previewForPage', [sentence], function (expenses) {
     $('check').disabled = false;
-    $('sentence').value = '';
-    $('sentence').blur(); // closes the iPhone keyboard so the first card is in view
-    const newCards = expenses.map(function (expense, index) {
-      return makeCard(expense, 'new', null, index + 1, expenses.length);
-    });
-    // Saved cards are cleared when a new sentence is checked; cards still waiting stay, below the new ones.
-    const waiting = state.cards.filter(function (card) { return card.status !== 'saved'; });
-    state.cards = newCards.concat(waiting);
-    draw();
-    window.scrollTo(0, 0);
+    showNewCards(expenses);
   }, function () { $('check').disabled = false; });
+}
+
+/** Puts the cards for a checked sentence at the top (newest first) and clears the text box. */
+function showNewCards(expenses) {
+  $('sentence').value = '';
+  $('sentence').blur(); // closes the iPhone keyboard so the first card is in view
+  const newCards = expenses.map(function (expense, index) {
+    return makeCard(expense, 'new', null, index + 1, expenses.length);
+  });
+  // Saved cards are cleared when a new sentence is checked; cards still waiting stay, below the new ones.
+  const waiting = state.cards.filter(function (card) { return card.status !== 'saved'; });
+  state.cards = newCards.concat(waiting);
+  draw();
+  window.scrollTo(0, 0);
+}
+
+// ---------------------------------------------------------------------------
+// Reading sentences on the phone (Step 8.5, owner: a card in under 1 second). The reader is the SAME code as
+// the server's (apps-script/PhoneReader.js), downloaded after sign-in - never on GitHub - and kept on the
+// phone until it changes. The server is then only asked for an exchange rate (other currencies) or for
+// Gemini (no keyword matched); the card appears at once and those parts fill in a moment later.
+// ---------------------------------------------------------------------------
+const READER_STORAGE_KEY = 'expenseTrackerReader'; // { version, code }
+
+/** Uses the phone's copy of the reader if it is the current version, otherwise downloads it once. */
+function loadPhoneReader() {
+  const wanted = state.readerData && state.readerData.version;
+  if (!wanted) return;
+  let kept = null;
+  try { kept = JSON.parse(localStorage.getItem(READER_STORAGE_KEY) || 'null'); } catch (problem) { kept = null; }
+  if (kept && kept.version === wanted && startReader(kept.code)) return;
+  callServer('getPhoneReader', [], function (download) {
+    if (!startReader(download.code)) return;
+    try { localStorage.setItem(READER_STORAGE_KEY, JSON.stringify(download)); } catch (problem) { /* phone storage full: download again next time */ }
+  });
+}
+
+/** Turns the reader code into functions. Returns false (and the page keeps using the server) if it fails. */
+function startReader(code) {
+  try {
+    state.reader = new Function('return ' + code)();
+    return true;
+  } catch (problem) {
+    state.reader = null;
+    localStorage.removeItem(READER_STORAGE_KEY);
+    return false;
+  }
+}
+
+/** The cards for a sentence, read on the phone - the same fields the server would send. null = not possible. */
+function readOnPhone(sentence) {
+  if (!state.reader || !state.readerData) return null;
+  const data = state.readerData;
+  const context = {
+    now: new Date(),
+    keywords: data.keywords,
+    categoryNames: data.categoryNames,
+    currencyHistory: data.currencyHistory.map(function (row) { return { from: new Date(row.from), currency: row.currency }; }),
+  };
+  try {
+    return state.reader.parseExpenseSentence(sentence, context).map(function (expense) {
+      const card = JSON.parse(JSON.stringify(expense)); // dates become text, exactly as the server sends them
+      card.rate = null;
+      card.sgdExact = null;
+      card.sgdForSheet = null;
+      if (!card.error) {
+        const rate = card.currency === 'SGD' ? 1 : state.rates[card.currency];
+        if (rate) applyRate(card, rate); else card.waitingForRate = true;   // fetched by fillInFromServer
+        if (!card.category) card.askingGemini = true;                       // asked by fillInFromServer
+      }
+      return state.reader.addCardText(card);
+    });
+  } catch (problem) {
+    return null; // something unexpected: the server reads it instead
+  }
+}
+
+/** Amount in SGD from the rate; what goes into Track is rounded UP to a whole number (as on the server). */
+function applyRate(expense, rate) {
+  expense.rate = rate;
+  expense.sgdExact = expense.amount * rate;
+  expense.sgdForSheet = state.reader.roundForSheet(expense.sgdExact);
+  expense.waitingForRate = false;
+}
+
+/** For the cards just read on the phone: fetch missing exchange rates and ask Gemini where no keyword matched. */
+function fillInFromServer() {
+  state.cards.forEach(function (card) {
+    const expense = card.expense;
+    if (expense.waitingForRate && !expense.rateAsked) {
+      expense.rateAsked = true;
+      callServer('rateForPage', [expense.currency], function (rate) {
+        state.rates[expense.currency] = rate;
+        applyRate(expense, rate);
+        draw();
+      }, function (problem) {
+        expense.waitingForRate = false;
+        expense.error = 'Could not get today\'s ' + expense.currency + ' rate: ' + problem.message;
+        draw();
+      });
+    }
+    if (expense.askingGemini && !expense.geminiAsked) {
+      expense.geminiAsked = true;
+      callServer('suggestCategoryForPage', [expense], function (answer) {
+        expense.askingGemini = false;
+        // If a category was picked by hand meanwhile, that choice wins.
+        if (!expense.category) Object.assign(expense, answer);
+        draw();
+      }, function () { expense.askingGemini = false; draw(); });
+    }
+  });
 }
 
 function makeCard(expense, mode, replaces, number, of) {
@@ -436,7 +547,8 @@ function drawCard(card) {
   }
   what.appendChild(titleLine);
   if (hasAmount) {
-    const amountLine = make('div', 'amount', money(expense.sgdForSheet) + ' ');
+    // Another currency read on the phone: the SGD amount fills in when today's rate arrives (Step 8.5).
+    const amountLine = make('div', 'amount', (expense.waitingForRate ? expense.amount + ' ' + expense.currency + ' → S$…' : money(expense.sgdForSheet)) + ' ');
     if (expense.category) amountLine.appendChild(make('span', 'category', labelOf(expense.category)));
     else amountLine.appendChild(make('span', 'pick', 'Pick a category ↓'));
     what.appendChild(amountLine);
@@ -463,7 +575,7 @@ function drawCard(card) {
   if (hasAmount) {
     const parts = [expense.dateText, expense.monthText].filter(Boolean);
     box.appendChild(make('div', 'details', parts.join(' · ')));
-    if (expense.currency !== 'SGD') {
+    if (expense.currency !== 'SGD' && !expense.waitingForRate) {
       box.appendChild(make('div', 'details', expense.amount + ' ' + expense.currency + ' × ' +
         Number(expense.rate).toFixed(4) + ' = ' + Number(expense.sgdExact).toFixed(2) + ' SGD (rounded up)'));
     }
@@ -476,6 +588,7 @@ function drawCard(card) {
         (expense.geminiConfidence === 'high' ? '' : ' (' + expense.geminiConfidence + ' confidence - please check)')));
     }
     if (expense.geminiProblem && !expense.category) box.appendChild(make('div', 'details', 'Gemini: ' + expense.geminiProblem));
+    if (expense.askingGemini && !expense.category) box.appendChild(make('div', 'gemini', '✨ Asking Gemini for the category…'));
   }
 
   if (!expense.error) box.appendChild(drawCategoryButtons(card));
@@ -495,7 +608,7 @@ function drawTopButtons(card) {
 
   if (!expense.error) {
     const save = makeButton(busy ? 'Saving…' : (card.mode === 'edit' ? 'Save' : 'Confirm'), 'primary', function () { saveCard(card); });
-    save.disabled = busy || !expense.category;
+    save.disabled = busy || !expense.category || expense.waitingForRate;
     buttons.appendChild(save);
   }
   if (card.mode === 'edit') {
@@ -674,7 +787,7 @@ function takeUnfinishedSaves() {
 /** New cards that can be confirmed now (a category is picked). */
 function readyToConfirm() {
   return state.cards.filter(function (card) {
-    return card.mode === 'new' && isWaiting(card) && card.status === 'open' && card.expense.category;
+    return card.mode === 'new' && isWaiting(card) && card.status === 'open' && card.expense.category && !card.expense.waitingForRate;
   });
 }
 
@@ -845,6 +958,7 @@ function drawSettings(answer) {
         if (!remove.classList.contains('confirming')) { remove.classList.add('confirming'); remove.textContent = 'Confirm delete'; return; }
         remove.disabled = true;
         callServer('deleteCurrencyChange', [row.from], function (refreshed) {
+          useCurrencyHistory(refreshed.history);
           drawSettings(refreshed);
           showBanner('Deleted the change to ' + row.currency + ' from ' + row.fromText + '.', 'good');
         });
@@ -858,6 +972,14 @@ function drawSettings(answer) {
   $('geminiUsage').textContent = answer.geminiReady
     ? answer.geminiUsedToday + ' of ' + answer.geminiDailyLimit + ' used today'
     : 'Not set up (no Gemini key) - keywords only.';
+}
+
+/** After a currency change in Settings, the phone reader uses the new history at once (Step 8.5). */
+function useCurrencyHistory(history) {
+  if (!state.readerData) return;
+  state.readerData.currencyHistory = history.map(function (row) {
+    return { from: new Date(row.from + 'T00:00').toISOString(), currency: row.currency };
+  });
 }
 
 /** Back to "Change" when the currency or date is changed after the first tap. */
@@ -893,6 +1015,7 @@ function changeCurrency() {
   button.disabled = true;
   callServer('changeDefaultCurrency', [currency, from], function (refreshed) {
     button.disabled = false;
+    useCurrencyHistory(refreshed.history);
     drawSettings(refreshed);
     showBanner('Default currency set to ' + currency + ' from ' + from + '. The other user will be told when they next open the app.', 'good');
   }, function () { button.disabled = false; resetCurrencyConfirm(); });
