@@ -61,7 +61,6 @@ textarea {
 }
 .inputButtons { display: flex; gap: 6px; margin-top: 6px; }
 .inputButtons button { flex: 1; }
-#mic.listening { background: var(--bad); color: #fff; border-color: var(--bad); }
 .tip { color: var(--muted); font-size: 12px; margin: 4px 2px; }
 
 /* Buttons */
