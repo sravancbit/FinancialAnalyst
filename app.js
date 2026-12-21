@@ -52,24 +52,7 @@ const SPEECH_LANGUAGE = 'en-IN'; // English (India) speech model - better for In
 const sentenceFromLink = new URLSearchParams(window.location.search).get('say') || '';
 if (sentenceFromLink) history.replaceState(null, '', window.location.pathname); // so a reload does not log it twice
 
-$('sayForm').addEventListener('submit', function (event) { event.preventDefault(); checkSentence(); });
-$('signOut').addEventListener('click', function (event) { event.preventDefault(); signOut(); });
-$('sentence').addEventListener('input', startAutoCheck);
-$('openRecent').addEventListener('click', openRecent);
-$('closeRecent').addEventListener('click', function () { $('recentPanel').classList.add('hidden'); });
-$('confirmAll').addEventListener('click', confirmAll);
-$('openSettings').addEventListener('click', openSettings);
-$('closeSettings').addEventListener('click', function () { $('settingsPanel').classList.add('hidden'); });
-$('saveCurrency').addEventListener('click', changeCurrency);
-$('newCurrency').addEventListener('change', resetCurrencyConfirm);
-$('currencyFrom').addEventListener('change', resetCurrencyConfirm);
-$('syncNow').addEventListener('click', syncHandEditsNow);
-$('showCleanup').addEventListener('click', loadCleanup);
-$('tickNone').addEventListener('click', function () { cleanup.ticked = {}; drawCleanup(); });
-$('undoTicked').addEventListener('click', undoTicked);
-setUpMic();
-$('check').disabled = true;
-if (readSession()) startApp(); else showSignIn();
+// (The buttons are wired up and the page started at the END of this file - see startPage.)
 
 /** Loads the categories etc. and shows the app. */
 function startApp() {
@@ -839,3 +822,30 @@ function undoTicked() {
     loadCleanup();
   }, function () { drawCleanup(); $('settingsMessage').scrollIntoView({ block: 'start', behavior: 'smooth' }); });
 }
+
+// ---------------------------------------------------------------------------
+// Start the page. This MUST stay the last thing in the file: start-up uses settings (const …) defined
+// above, and JavaScript cannot use a const before the line that defines it has run. (A setting added
+// below the old start-up line broke the page on 21-Dec-2026: "cannot access BANNER_IDS before initialization".)
+// ---------------------------------------------------------------------------
+function startPage() {
+  $('sayForm').addEventListener('submit', function (event) { event.preventDefault(); checkSentence(); });
+  $('signOut').addEventListener('click', function (event) { event.preventDefault(); signOut(); });
+  $('sentence').addEventListener('input', startAutoCheck);
+  $('openRecent').addEventListener('click', openRecent);
+  $('closeRecent').addEventListener('click', function () { $('recentPanel').classList.add('hidden'); });
+  $('confirmAll').addEventListener('click', confirmAll);
+  $('openSettings').addEventListener('click', openSettings);
+  $('closeSettings').addEventListener('click', function () { $('settingsPanel').classList.add('hidden'); });
+  $('saveCurrency').addEventListener('click', changeCurrency);
+  $('newCurrency').addEventListener('change', resetCurrencyConfirm);
+  $('currencyFrom').addEventListener('change', resetCurrencyConfirm);
+  $('syncNow').addEventListener('click', syncHandEditsNow);
+  $('showCleanup').addEventListener('click', loadCleanup);
+  $('tickNone').addEventListener('click', function () { cleanup.ticked = {}; drawCleanup(); });
+  $('undoTicked').addEventListener('click', undoTicked);
+  setUpMic();
+  $('check').disabled = true;
+  if (readSession()) startApp(); else showSignIn();
+}
+startPage();
