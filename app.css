@@ -119,3 +119,6 @@ body { padding-top: max(8px, env(safe-area-inset-top)); padding-bottom: max(40px
 .link { background: none; border: none; color: var(--bad); font-size: 12px; padding: 0 4px; }
 /* A recent entry being undone */
 .entry.fading { opacity: 0.45; }
+
+/* "✨ Category suggested by Gemini" on a card */
+.gemini { margin-top: 4px; color: var(--accent); font-size: 13px; }

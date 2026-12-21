@@ -409,6 +409,12 @@ function drawCard(card) {
     if (expense.note) box.appendChild(make('div', 'details', 'Note: ' + expense.note));
     if (expense.amountUncertain) box.appendChild(make('div', 'warning', '⚠ More than one number was said - check the amount.'));
     if (expense.placeToCheck) box.appendChild(make('div', 'warning', 'Place "' + expense.placeToCheck + '" not recognised - check the category.'));
+    // Step 7: the category was suggested by Gemini (keywords could not decide) - say so, so it gets a second look.
+    if (expense.categorySource === 'gemini') {
+      box.appendChild(make('div', 'gemini', '✨ Category suggested by Gemini' +
+        (expense.geminiConfidence === 'high' ? '' : ' (' + expense.geminiConfidence + ' confidence - please check)')));
+    }
+    if (expense.geminiProblem && !expense.category) box.appendChild(make('div', 'details', 'Gemini: ' + expense.geminiProblem));
   }
 
   if (!expense.error) box.appendChild(drawCategoryButtons(card));
@@ -492,6 +498,7 @@ function drawCategoryButtons(card) {
       if (chosen || card.status !== 'open') return;
       card.expense.category = category.name;
       card.expense.categoryReason = 'You chose it';
+      card.expense.categorySource = 'user'; // no longer Gemini's suggestion
       draw();
     }));
   });
