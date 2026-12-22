@@ -32,7 +32,7 @@
   <title>Expenses</title>
   <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
        one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
-  <link rel="stylesheet" href="app.css?v=2026-12-22b">
+  <link rel="stylesheet" href="app.css?v=2026-12-22c">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -95,6 +95,20 @@
         <button id="dayToday" class="secondary small hidden" type="button">Today</button>
       </div>
       <div id="entriesList"></div>
+      <div id="entriesLoading" class="loadingNote hidden">Loading…</div>
+    </div>
+
+    <!-- Note pop-up (pilot fix 1): changes an entry's note in a big text box, on top of the Entries tab -->
+    <div id="notePopup" class="popupBack hidden">
+      <div class="popup">
+        <h3>Note</h3>
+        <textarea id="noteText" rows="3"></textarea>
+        <div class="inputButtons">
+          <button id="noteMic" class="secondary" type="button">🎤 Speak</button>
+          <button id="noteUpdate" class="primary" type="button">Update</button>
+          <button id="noteCancel" class="secondary" type="button">Cancel</button>
+        </div>
+      </div>
     </div>
 
     <!-- ⚙ Settings tab (Steps 8.2/8.3). More settings can be added as new sections. -->
@@ -168,7 +182,7 @@
     </nav>
   </div>
 
-  <script src="config.js?v=2026-12-22b"></script>
-  <script src="app.js?v=2026-12-22b"></script>
+  <script src="config.js?v=2026-12-22c"></script>
+  <script src="app.js?v=2026-12-22c"></script>
 </body>
 </html>

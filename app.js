@@ -9,10 +9,8 @@
  * (used by the iPhone Shortcut "Log expense": Siri listens, then opens this page).
  *
  * The page keeps a list of cards, NEWEST FIRST (owner, 21-Dec-2026). Each card is:
- *   { key, expense, mode, replaces, status, editing, summary, savedId, number, of, saveError, sentAt, took, timings }
+ *   { key, expense, status, editing, summary, savedId, number, of, saveError, sentAt, took, timings }
  *     expense  - the expense from the server (amount, currency, category, date, ...)
- *     mode     - 'new' (from what was said) or 'edit' (an entry from the Entries tab being changed)
- *     replaces - for 'edit': the ID of the entry being changed
  *     status   - 'open' | 'busy' (amount/date being recalculated) | 'sending' (being saved: shown as "Done",
  *                the server is still finishing - Step 8.5) | 'saved' (the server answered: really saved)
  *     auto, autoTried - saved automatically (no Confirm - owner 21-Dec-2026) / an automatic save was tried
@@ -22,6 +20,7 @@
  *     editing  - null | 'amount' | 'date'  (which small editor is open)
  *     number, of - "Expense 2 of 3" within one sentence
  * Every change calls draw(), which redraws the progress bar and all cards from this list.
+ * Saved entries are changed on the 📋 Entries tab itself, under the entry (owner, 22-Dec-2026, pilot fix 1).
  */
 
 // ---------------------------------------------------------------------------
@@ -48,7 +47,7 @@ const SESSION_STORAGE_KEY = 'expenseTrackerSession';
 // Actions that only READ or work something out (nothing is saved), so they can safely be sent again
 // when the connection drops - e.g. right after Siri hands over to Safari. Saves are never re-sent
 // automatically, so an expense can never be logged twice.
-const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'entryAsCard', 'listEntriesForDay',
+const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'listEntriesForDay',
   'getPhoneReader', 'rateForPage', 'suggestCategoryForPage',
   'getSettings', 'listEntriesForCleanup'];
 const RETRY_WAIT_SECONDS = [1, 3]; // wait 1 s, then 3 s, before giving up
@@ -134,7 +133,8 @@ function checkForNewerPage() {
 function safeToReload() {
   return !sentenceFromLink && !$('sentence').value.trim() &&
     state.cards.every(function (card) { return card.status === 'saved'; }) &&
-    Object.keys(readSending()).length === 0;
+    Object.keys(readSending()).length === 0 &&
+    Object.keys(entriesState.editing).length === 0 && $('notePopup').classList.contains('hidden');
 }
 
 // ---------------------------------------------------------------------------
@@ -334,7 +334,7 @@ function showNewCards(expenses) {
   $('sentence').value = '';
   $('sentence').blur(); // closes the iPhone keyboard so the first card is in view
   const newCards = expenses.map(function (expense, index) {
-    return makeCard(expense, 'new', null, index + 1, expenses.length);
+    return makeCard(expense, index + 1, expenses.length);
   });
   // Saved cards are cleared when a new sentence is checked; cards still waiting stay, below the new ones.
   const waiting = state.cards.filter(function (card) { return !isFinished(card); });
@@ -522,8 +522,8 @@ function fillInFromServer(ratesOnly) {
   });
 }
 
-function makeCard(expense, mode, replaces, number, of) {
-  return { key: state.nextKey++, expense: expense, mode: mode, replaces: replaces,
+function makeCard(expense, number, of) {
+  return { key: state.nextKey++, expense: expense,
     status: 'open', editing: null, summary: '', savedId: '', number: number, of: of };
 }
 
@@ -566,12 +566,10 @@ function draw() {
 
 /**
  * The bar at the top: "1 of 3 confirmed · 2 to confirm" with Confirm all (owner, 21-Dec-2026).
- * Counts the cards from what was said (not errors, not an entry being edited).
+ * Counts the cards from what was said (not errors).
  */
 function drawProgress() {
-  const counted = state.cards.filter(function (card) {
-    return card.mode === 'new' && !card.expense.error;
-  });
+  const counted = state.cards.filter(function (card) { return !card.expense.error; });
   // Confirmed = saved, or sent and still saving in the background (Step 8.5).
   const sending = counted.filter(function (card) { return card.status === 'sending'; }).length;
   const saved = counted.filter(function (card) { return card.status === 'saved'; }).length + sending;
@@ -637,7 +635,7 @@ function drawCard(card) {
     return box;
   }
 
-  const title = card.mode === 'edit' ? 'Editing ' + card.replaces : (card.of > 1 ? 'Expense ' + card.number + ' of ' + card.of : 'Expense');
+  const title = card.of > 1 ? 'Expense ' + card.number + ' of ' + card.of : 'Expense';
   const hasAmount = expense.amount !== null && expense.amount !== undefined;
 
   // Top line: what it is, and the buttons.
@@ -645,7 +643,7 @@ function drawCard(card) {
   const what = make('div');
   // Title + "✕ Remove": drop this card without saving it (owner, 21-Dec-2026).
   const titleLine = make('div', 'cardTitle', title + '  ');
-  if (card.mode === 'new' && card.status === 'open') {
+  if (card.status === 'open') {
     titleLine.appendChild(makeButton('✕ Remove', 'link', function () { removeCard(card.key); }));
   }
   what.appendChild(titleLine);
@@ -699,7 +697,7 @@ function drawCard(card) {
 }
 
 /**
- * Top-right corner: Confirm + Retry (Save + Cancel when editing an entry), and under them
+ * Top-right corner: Confirm + Retry, and under them
  * the "✎ Amount" and "✎ Date" buttons.
  */
 function drawTopButtons(card) {
@@ -710,22 +708,18 @@ function drawTopButtons(card) {
   const busy = card.status === 'busy';
 
   if (!expense.error) {
-    const save = makeButton(busy ? 'Saving…' : (card.mode === 'edit' ? 'Save' : 'Confirm'), 'primary', function () { saveCard(card); });
+    const save = makeButton(busy ? 'Saving…' : 'Confirm', 'primary', function () { saveCard(card); });
     save.disabled = busy || !expense.category || expense.waitingForRate;
     buttons.appendChild(save);
   }
-  if (card.mode === 'edit') {
-    buttons.appendChild(makeButton('Cancel', 'secondary', function () { removeCard(card.key); }));
-  } else {
-    // Retry: drop this card and put what was said back in the box, to say or type it again.
-    const retry = makeButton('Retry', 'secondary', function () {
-      $('sentence').value = expense.note || expense.sentence || '';
-      removeCard(card.key);
-      $('sentence').focus();
-    });
-    retry.disabled = busy;
-    buttons.appendChild(retry);
-  }
+  // Retry: drop this card and put what was said back in the box, to say or type it again.
+  const retry = makeButton('Retry', 'secondary', function () {
+    $('sentence').value = expense.note || expense.sentence || '';
+    removeCard(card.key);
+    $('sentence').focus();
+  });
+  retry.disabled = busy;
+  buttons.appendChild(retry);
   if (expense.amount !== null && expense.amount !== undefined) {
     const changes = make('div', 'topButtons');
     changes.appendChild(makeButton('✎ Amount', 'secondary small', function () { toggleEditor(card, 'amount'); }));
@@ -807,8 +801,7 @@ function updateCard(card, changes) {
  */
 function saveCard(card) {
   startSending([card]);
-  if (card.mode === 'edit') callServer('saveEditFromPage', [card.replaces, card.expense], function (saved) { markSaved(card, saved); }, function (problem) { markNotSaved(card, problem.message); });
-  else callServer('saveFromPage', [card.expense], function (saved) { markSaved(card, saved); }, function (problem) { markNotSaved(card, problem.message); });
+  callServer('saveFromPage', [card.expense], function (saved) { markSaved(card, saved); }, function (problem) { markNotSaved(card, problem.message); });
 }
 
 /** Confirm all (Step 8.5): every ready card in ONE request - the server does its checks once, not per card. */
@@ -915,7 +908,7 @@ function takeUnfinishedSaves() {
 function cardsToSaveAutomatically() {
   return state.cards.filter(function (card) {
     const expense = card.expense;
-    return card.mode === 'new' && card.status === 'open' && !card.autoTried && !card.touched && !card.editing &&
+    return card.status === 'open' && !card.autoTried && !card.touched && !card.editing &&
       !expense.error && expense.category && !expense.waitingForRate && !expense.askingGemini &&
       !(expense.categorySource === 'gemini' && expense.geminiConfidence === 'low');
   });
@@ -924,7 +917,7 @@ function cardsToSaveAutomatically() {
 /** New cards that can be confirmed now (a category is picked). */
 function readyToConfirm() {
   return state.cards.filter(function (card) {
-    return card.mode === 'new' && isWaiting(card) && card.status === 'open' && card.expense.category && !card.expense.waitingForRate;
+    return isWaiting(card) && card.status === 'open' && card.expense.category && !card.expense.waitingForRate;
   });
 }
 
@@ -952,9 +945,19 @@ function showTab(name) {
 // 📋 Entries tab (Step 8.4, owner 21-Dec-2026): the entries ADDED on one day (not their expense date),
 // both users', newest first. Each shows amount · category · added by · expense date, with Edit and
 // Remove always visible; tapping the entry shows the rest (note, what was said, …). Any day can be chosen.
+//
+// Edit (owner, 22-Dec-2026, pilot fix 1): opens at once UNDER the entry, on this tab (no server wait - each entry
+// comes with its card). Several entries can be open. Amount, date and category are changed in place; the note
+// in a pop-up with a bigger text box and 🎤. Save shows "✓ Done" at once; the server finishes in the background.
 // ---------------------------------------------------------------------------
 
-const entriesState = { day: '', open: {} }; // day: 'yyyy-MM-dd'; open: { id: true } for expanded entries
+const entriesState = {
+  day: '',      // 'yyyy-MM-dd'
+  open: {},     // { id: true } for entries whose details are shown
+  editing: {},  // { id: draft } entries with the editor open; draft = { amount, dateInput, note, category, problem }
+  saving: {},   // { id: 'S$40 · Fuel' } changes sent, the server still finishing
+  answer: null, // the last list from the server, to draw again after a change on the page
+};
 
 /** Today on this phone as 'yyyy-MM-dd'. */
 function todayInput() {
@@ -971,18 +974,37 @@ function shiftDay(day, days) {
 
 function loadDay(day) {
   if (!day) return;
-  if (day !== entriesState.day) entriesState.open = {};
+  if (day !== entriesState.day) { entriesState.open = {}; entriesState.editing = {}; }
   entriesState.day = day;
   $('dayInput').value = day;
   $('dayInput').max = todayInput();
   $('dayNext').disabled = day >= todayInput();
   $('dayToday').classList.toggle('hidden', day === todayInput());
-  $('dayTotal').textContent = 'Loading…';
-  callServer('listEntriesForDay', [day], drawDay, function () { $('dayTotal').textContent = ''; });
+  showEntriesLoading(true);
+  callServer('listEntriesForDay', [day], drawDay, function () { showEntriesLoading(false); });
+}
+
+/** While the list loads (owner, pilot fix 1): the old list is dimmed, "Loading…" in the middle of the screen. */
+function showEntriesLoading(loading) {
+  $('entriesList').classList.toggle('loading', loading);
+  $('entriesLoading').classList.toggle('hidden', !loading);
 }
 
 function drawDay(answer) {
   if (answer.day !== entriesState.day) return; // an older answer arriving after the user moved on
+  showEntriesLoading(false);
+  entriesState.answer = answer;
+  // An editor stays open only while its entry is still there (it may have been removed on the other phone).
+  Object.keys(entriesState.editing).forEach(function (id) {
+    if (!answer.entries.some(function (entry) { return entry.id === id; })) delete entriesState.editing[id];
+  });
+  drawEntries();
+}
+
+/** Draws the day's list again from the last answer (after Edit, a category tap, Save, …). */
+function drawEntries() {
+  const answer = entriesState.answer;
+  if (!answer) return;
   const count = answer.entries.length;
   $('dayTotal').textContent = count ? count + ' entr' + (count === 1 ? 'y' : 'ies') + ' added · ' + money(answer.total) : 'Nothing added on this day.';
   const list = $('entriesList');
@@ -990,9 +1012,17 @@ function drawDay(answer) {
   answer.entries.forEach(function (entry) { list.appendChild(entryBox(entry)); });
 }
 
-/** One entry: summary + Edit / Remove on top; details below when tapped. */
+/** One entry: summary + Edit / Remove on top; details below when tapped; the editor below that when open. */
 function entryBox(entry) {
   const box = make('div', 'entry');
+
+  // A change was saved: "Done" at once (like Confirm); the list is loaded again when the server has finished.
+  if (entriesState.saving[entry.id]) {
+    box.classList.add('fading');
+    box.appendChild(make('div', 'success', '✓ Done · ' + entriesState.saving[entry.id] + ' · saving the change…'));
+    return box;
+  }
+
   const top = make('div', 'entryTop');
 
   const text = make('div', 'entryText');
@@ -1004,7 +1034,9 @@ function entryBox(entry) {
   });
 
   const side = make('div', 'entrySide');
-  side.appendChild(makeButton('Edit', 'secondary small', function () { editEntry(entry.id); }));
+  // Edit opens the editor under the entry; tapped again it closes it - an entry is never open twice (pilot fix 1).
+  const editing = entriesState.editing[entry.id];
+  side.appendChild(makeButton(editing ? 'Close' : 'Edit', 'secondary small' + (editing ? ' chosen' : ''), function () { toggleEntryEditor(entry); }));
   const remove = makeButton('Remove', 'danger small', function () {
     if (!remove.classList.contains('confirming')) {
       remove.classList.add('confirming');
@@ -1045,18 +1077,183 @@ function entryBox(entry) {
   detail('Added', entry.addedAt + (entry.source !== 'App' ? ' (' + entry.source + ')' : ''));
   detail('Entry', entry.id);
   box.appendChild(more);
+
+  if (editing) box.appendChild(entryEditor(entry, editing));
   return box;
 }
 
-/** Opens an entry as a card on the Add tab, to change its category, amount or date (Save / Cancel). */
-function editEntry(id) {
-  callServer('entryAsCard', [id], function (expense) {
-    showTab('add');
-    const waiting = state.cards.filter(function (card) { return !isFinished(card); });
-    state.cards = [makeCard(expense, 'edit', id, 1, 1)].concat(waiting);
-    draw();
-    window.scrollTo(0, 0);
+/** Edit: opens the editor with the entry as it is now; tapped again (Close): closes it without changes. */
+function toggleEntryEditor(entry) {
+  if (entriesState.editing[entry.id]) {
+    delete entriesState.editing[entry.id];
+  } else {
+    const card = entry.card;
+    entriesState.editing[entry.id] = {
+      amount: String(Math.abs(card.amount)), dateInput: card.dateInput || '', note: card.note || '',
+      category: card.category, problem: '',
+    };
+  }
+  drawEntries();
+}
+
+/**
+ * The editor under an entry (pilot fix 1, owner 22-Dec-2026):
+ *   Amount [ 40 ] SGD
+ *   Date   [ 22/12/2026 08:30 ]
+ *   Category buttons
+ *   Note: …                  [✎ Note]   (opens the note pop-up)
+ *   [Save] [Cancel]
+ * What is typed is kept in the draft, so the list can be drawn again without losing it.
+ */
+function entryEditor(entry, draft) {
+  const card = entry.card;
+  const panel = make('div', 'entryEditor');
+
+  const amount = make('input');
+  amount.type = 'number';
+  amount.inputMode = 'decimal';
+  amount.step = 'any';
+  amount.value = draft.amount;
+  amount.addEventListener('input', function () { draft.amount = amount.value; });
+  panel.appendChild(editorRow('Amount', amount, card.currency + (card.isRefund ? ' (refund)' : '')));
+
+  const date = make('input');
+  date.type = 'datetime-local';
+  date.min = state.firstDateInput;
+  date.max = state.lastDateInput;
+  date.value = draft.dateInput;
+  date.addEventListener('input', function () { draft.dateInput = date.value; });
+  panel.appendChild(editorRow('Date', date, ''));
+
+  const tags = make('div', 'tags');
+  state.categories.forEach(function (category) {
+    const chosen = draft.category === category.name;
+    tags.appendChild(makeButton(category.label, 'tag' + (chosen ? ' chosen' : ''), function () {
+      draft.category = category.name;
+      drawEntries();
+    }));
   });
+  panel.appendChild(tags);
+
+  const note = make('div', 'editorRow');
+  note.appendChild(make('span', 'editorLabel', 'Note'));
+  note.appendChild(make('span', 'editorNote', draft.note || '-'));
+  note.appendChild(makeButton('✎ Note', 'secondary small', function () {
+    openNotePopup(draft.note, function (text) { draft.note = text; drawEntries(); });
+  }));
+  panel.appendChild(note);
+
+  if (draft.problem) panel.appendChild(make('div', 'problem', draft.problem));
+
+  const buttons = make('div', 'editorButtons');
+  buttons.appendChild(makeButton('Save', 'primary', function () { saveEntryEdit(entry, draft); }));
+  buttons.appendChild(makeButton('Cancel', 'secondary', function () { toggleEntryEditor(entry); }));
+  panel.appendChild(buttons);
+  return panel;
+}
+
+/** One line of the editor: label, the input, and a word after it (e.g. the currency). */
+function editorRow(label, input, after) {
+  const row = make('div', 'editorRow');
+  row.appendChild(make('span', 'editorLabel', label));
+  row.appendChild(input);
+  if (after) row.appendChild(make('span', 'details', after));
+  return row;
+}
+
+/**
+ * Save on the editor: sends only what changed. "✓ Done" at once (owner, Step 8.5 - nothing to wait for);
+ * when the server has finished, the banner says so and the list is loaded again. If it fails, the editor
+ * opens again with the reason. The changed entry is saved as a new entry (the Log links it to the old one),
+ * so it is listed under the day it was changed.
+ */
+function saveEntryEdit(entry, draft) {
+  const card = entry.card;
+  const changes = {};
+  if (Number(draft.amount) !== Math.abs(card.amount)) changes.amount = draft.amount;
+  if (draft.dateInput !== (card.dateInput || '')) changes.dateInput = draft.dateInput;
+  if (draft.note.trim() !== (card.note || '').trim()) changes.note = draft.note.trim();
+  const newCategory = draft.category !== card.category;
+
+  if (!newCategory && !Object.keys(changes).length) {
+    delete entriesState.editing[entry.id];
+    drawEntries();
+    showBanner('Nothing was changed.', '');
+    return;
+  }
+  if (changes.amount !== undefined && !(Number(draft.amount) > 0)) {
+    draft.problem = 'Please enter an amount more than 0.';
+    drawEntries();
+    return;
+  }
+  if (changes.dateInput !== undefined && !draft.dateInput) {
+    draft.problem = 'Please pick a date.';
+    drawEntries();
+    return;
+  }
+
+  const edited = newCategory
+    ? Object.assign({}, card, { category: draft.category, categoryReason: 'You chose it', categorySource: 'user' })
+    : card;
+  const amountText = changes.amount === undefined ? money(entry.sgdAmount)
+    : (card.isRefund ? '-' : '') + (card.currency === 'SGD' ? 'S$' + Number(draft.amount) : Number(draft.amount) + ' ' + card.currency);
+  const what = amountText + ' · ' + labelOf(draft.category);
+
+  delete entriesState.editing[entry.id];
+  entriesState.saving[entry.id] = what;
+  const unfinishedKey = rememberUnfinished('changing ' + entry.id + ' to ' + what);
+  drawEntries();
+
+  callServer('saveEditFromPage', [entry.id, edited, changes], function (saved) {
+    forgetUnfinished(unfinishedKey);
+    delete entriesState.saving[entry.id];
+    showBanner('Changed: ' + money(saved.sgdAmount) + ' ' + labelOf(saved.category) + ' (' + saved.id + ', was ' + entry.id + ')' +
+      (entriesState.day !== todayInput() ? ' - now listed under today, the day it was changed.' : ''), 'good');
+    loadDay(entriesState.day);
+  }, function (problem) {
+    // Not saved: the editor opens again with what was typed and the reason.
+    forgetUnfinished(unfinishedKey);
+    delete entriesState.saving[entry.id];
+    draft.problem = 'Not saved: ' + problem.message;
+    entriesState.editing[entry.id] = draft;
+    drawEntries();
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Note pop-up (owner, 22-Dec-2026, pilot fix 1): a big text box on top of the page to change an entry's note,
+// with 🎤 (opens the keyboard - tap its 🎤 to speak, as on the Add tab) and Update.
+// ---------------------------------------------------------------------------
+
+const NOTE_SPEAK_HINT = 'Now tap 🎤 on the keyboard and speak the note';
+let whenNoteUpdated = null; // what Update does with the new note
+
+function openNotePopup(text, whenUpdated) {
+  whenNoteUpdated = whenUpdated;
+  $('noteText').value = text || '';
+  $('noteText').placeholder = 'Type the note, or tap 🎤 Speak';
+  $('notePopup').classList.remove('hidden');
+  $('noteText').focus();
+}
+
+function closeNotePopup() {
+  $('notePopup').classList.add('hidden');
+  $('noteText').blur();
+  whenNoteUpdated = null;
+}
+
+function setUpNotePopup() {
+  $('noteMic').addEventListener('click', function () {
+    $('noteText').placeholder = NOTE_SPEAK_HINT;
+    $('noteText').focus();
+  });
+  $('noteUpdate').addEventListener('click', function () {
+    const done = whenNoteUpdated;
+    const text = $('noteText').value.trim();
+    closeNotePopup();
+    if (done) done(text);
+  });
+  $('noteCancel').addEventListener('click', closeNotePopup);
 }
 
 // ---------------------------------------------------------------------------
@@ -1258,6 +1455,9 @@ function startPage() {
   $('tickNone').addEventListener('click', function () { cleanup.ticked = {}; drawCleanup(); });
   $('undoTicked').addEventListener('click', undoTicked);
   setUpMic();
+  setUpNotePopup();
+  // iPhone Safari shows a button's pressed look (:active in app.css) only when the page listens for touches.
+  document.addEventListener('touchstart', function () {}, { passive: true });
   $('check').disabled = true;
   if (readSession()) startApp(); else showSignIn();
   checkForNewerPage();

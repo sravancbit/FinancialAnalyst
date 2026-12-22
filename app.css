@@ -71,6 +71,11 @@ button:disabled { opacity: 0.45; cursor: default; }
 .danger { background: var(--card); color: var(--bad); border: 1px solid var(--bad); border-radius: 10px; padding: 10px 14px; }
 .danger.confirming { background: var(--bad); color: #fff; }
 .small { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+.secondary.chosen { border-color: var(--accent); color: var(--accent); font-weight: 600; } /* Edit while open */
+/* Pressed look (owner, 22-Dec-2026, pilot fix 1): every button dims and shrinks a little while touched, so a tap
+   is seen at once. (app.js listens for touches - iPhone Safari needs that to show it.) */
+button { -webkit-tap-highlight-color: transparent; transition: transform 0.05s, opacity 0.05s; }
+button:not(:disabled):active { opacity: 0.6; transform: scale(0.96); }
 
 /* Expense cards - compact: amount, category and Confirm on the first lines */
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin-top: 8px; }
@@ -146,6 +151,36 @@ body {
 .entryText { flex: 1; cursor: pointer; }
 .entrySide { display: flex; gap: 6px; flex-shrink: 0; }
 .entryMore { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+
+/* While the Entries list loads (pilot fix 1): the old list dimmed, "Loading…" in the middle of the screen */
+#entriesList.loading { opacity: 0.35; pointer-events: none; }
+.loadingNote {
+  position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%); z-index: 8;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 22px;
+  font-weight: 600; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+}
+
+/* Editor under an entry (pilot fix 1): same text sizes as the rest of the page */
+.entryEditor { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.editorRow { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.editorLabel { width: 64px; flex-shrink: 0; color: var(--muted); font-size: 13px; }
+.editorRow input {
+  flex: 1; min-width: 0; font-size: 16px; /* stops the iPhone zooming in */ padding: 6px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--background); color: var(--text);
+}
+.editorNote { flex: 1; overflow-wrap: anywhere; }
+.editorButtons { display: flex; gap: 6px; margin-top: 10px; }
+.editorButtons button { flex: 1; }
+
+/* Note pop-up (pilot fix 1): on top of the page, near the top so the keyboard does not cover it */
+.popupBack {
+  position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.45);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: calc(env(safe-area-inset-top) + 40px) 12px 12px;
+}
+.popup { background: var(--card); border-radius: 14px; padding: 14px; width: 100%; max-width: 480px; }
+.popup h3 { margin: 0 0 8px; font-size: 17px; }
+.popup textarea { font-size: 18px; }
 
 /* "✕ Remove" on a card: a small text button */
 .link { background: none; border: none; color: var(--bad); font-size: 12px; padding: 0 4px; }
