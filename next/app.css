@@ -1,0 +1,207 @@
+/*
+ * app.css - how the phone page looks (owner, 21-Dec-2026: simple, follows light / dark mode, compact enough
+ * that the first card's Confirm button is visible without scrolling).
+ * Colours are set once as variables at the top; the dark-mode block only swaps those variables.
+ */
+:root {
+  --background: #f6f7f9;
+  --card: #ffffff;
+  --text: #1f2328;
+  --muted: #656d76;
+  --line: #d0d7de;
+  --accent: #1a73e8;      /* Confirm, selected category */
+  --accent-text: #ffffff;
+  --good: #188038;        /* saved */
+  --bad: #d93025;         /* errors, undo */
+  --warn: #b06000;        /* "check the amount", "pick a category" */
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0d1117;
+    --card: #161b22;
+    --text: #e6edf3;
+    --muted: #8d96a0;
+    --line: #30363d;
+    --accent: #4c8dff;
+    --good: #3fb950;
+    --bad: #ff7b72;
+    --warn: #d29922;
+  }
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 8px 10px 40px; background: var(--background); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; font-size: 15px;
+}
+.hidden { display: none !important; }
+.starting { text-align: center; margin-top: 30vh; color: var(--muted); padding: 0 20px; }
+
+header { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+h1 { font-size: 19px; margin: 0; }
+/* Next-build test page only (config.js buildLabel): so it is never mistaken for the live app */
+.buildLabel { font-size: 11px; font-weight: 700; color: #fff; background: #d93025; border-radius: 4px; padding: 2px 6px; vertical-align: middle; }
+h2 { font-size: 17px; margin: 0; }
+
+/* Progress bar: sticks to the top while there are expenses to confirm */
+.progress {
+  position: sticky; top: env(safe-area-inset-top); /* stops just below the status bar */ z-index: 5; display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  background: var(--accent); color: var(--accent-text); border-radius: 10px; padding: 7px 10px; margin-bottom: 6px;
+  font-weight: 600; font-size: 14px;
+}
+.progress .primary { background: var(--accent-text); color: var(--accent); }
+.progress.done { background: var(--good); }
+
+.banner { border-radius: 10px; padding: 7px 10px; margin-bottom: 6px; background: var(--card); border: 1px solid var(--line); font-size: 14px; }
+.banner.good { border-color: var(--good); color: var(--good); }
+.banner.bad  { border-color: var(--bad);  color: var(--bad); }
+
+/* Text box, mic, Check */
+textarea {
+  width: 100%; font-size: 16px; /* 16px stops the iPhone zooming in */ padding: 8px; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text); resize: none;
+}
+.inputButtons { display: flex; gap: 6px; margin-top: 6px; }
+.inputButtons button { flex: 1; }
+.tip { color: var(--muted); font-size: 12px; margin: 4px 2px; }
+
+/* Buttons */
+button { font-size: 15px; cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: default; }
+.primary { background: var(--accent); color: var(--accent-text); border: 1px solid var(--accent); border-radius: 10px; padding: 10px 14px; font-weight: 600; }
+.secondary { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+.danger { background: var(--card); color: var(--bad); border: 1px solid var(--bad); border-radius: 10px; padding: 10px 14px; }
+.danger.confirming { background: var(--bad); color: #fff; }
+.small { padding: 5px 10px; font-size: 13px; border-radius: 8px; }
+.secondary.chosen { border-color: var(--accent); color: var(--accent); font-weight: 600; } /* Edit while open */
+/* Pressed look (owner, 22-Dec-2026, pilot fix 1): every button dims and shrinks a little while touched, so a tap
+   is seen at once. (app.js listens for touches - iPhone Safari needs that to show it.) */
+button { -webkit-tap-highlight-color: transparent; transition: transform 0.05s, opacity 0.05s; }
+button:not(:disabled):active { opacity: 0.6; transform: scale(0.96); }
+
+/* Expense cards - compact: amount, category and Confirm on the first lines */
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin-top: 8px; }
+.card.saved { border-color: var(--good); padding: 7px 10px; }
+.card.sending { border-style: dashed; padding: 7px 10px; } /* Confirm tapped, saving in the background */
+.card.error { border-color: var(--bad); }
+.cardTop { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.cardTitle { font-size: 12px; color: var(--muted); }
+.amount { font-size: 22px; font-weight: 700; line-height: 1.2; }
+.category { font-weight: 600; }
+.corner { display: flex; flex-direction: column; gap: 5px; align-items: stretch; flex-shrink: 0; }
+.topButtons { display: flex; gap: 6px; }
+.topButtons button { flex: 1; }
+.details { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.warning { margin-top: 4px; color: var(--warn); font-size: 13px; }
+.problem { margin-top: 4px; color: var(--bad); font-size: 14px; }
+.success { color: var(--good); font-weight: 600; font-size: 14px; }
+
+/* Change amount / date */
+.editor { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; align-items: center; }
+.editor input { flex: 1; min-width: 140px; font-size: 16px; padding: 6px; border-radius: 8px; border: 1px solid var(--line); background: var(--background); color: var(--text); }
+
+/* Category buttons: all wrapped, no scrolling; the chosen one highlighted */
+.tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+.tag { border: 1px solid var(--line); background: var(--background); color: var(--text); border-radius: 14px; padding: 4px 8px; font-size: 13px; }
+.tag.chosen { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.pick { color: var(--warn); font-weight: 600; }
+
+/* Entry boxes (Entries tab and clean-up list) */
+.entry { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin-bottom: 7px; }
+.entryMain { font-weight: 600; }
+.entryDetail { color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+/* Sign-in screen and the signed-in name */
+.signIn { text-align: center; margin-top: 30vh; }
+.signIn p { color: var(--muted); }
+#googleButton { display: inline-block; margin-top: 12px; }
+.who { color: var(--muted); font-size: 12px; }
+/* Undo / ⚙ at the top: big enough to tap easily */
+.topButton { min-height: 44px; min-width: 44px; padding: 8px 14px; font-size: 16px; font-weight: 600; }
+
+/* Room at the top: the status bar's real height (safe-area-inset-top, 0 in plain Safari) PLUS a margin, because
+   iOS blurs the strip just under the status bar too - the header must sit below that (owner, 21-Dec-2026).
+   Room at the bottom for the tab bar and the iPhone home bar. */
+body {
+  padding-top: calc(env(safe-area-inset-top) + 16px);
+  padding-left: max(10px, env(safe-area-inset-left));
+  padding-right: max(10px, env(safe-area-inset-right));
+  padding-bottom: calc(80px + env(safe-area-inset-bottom));
+}
+
+/* Tab bar fixed at the bottom (Step 8.4): ➕ Add · 📋 Entries · ⚙ Settings */
+.tabBar {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex;
+  background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom);
+}
+.tab {
+  flex: 1; min-height: 56px; background: none; border: none; color: var(--muted); font-size: 22px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+}
+.tab span { font-size: 12px; }
+.tab.chosen { color: var(--accent); font-weight: 600; }
+
+/* Entries tab: ‹ date › at the top, then one box per entry with Edit / Remove always visible */
+.dayPicker { display: flex; gap: 8px; align-items: center; }
+.dayPicker input {
+  flex: 1; min-height: 44px; font-size: 17px; text-align: center; border-radius: 10px;
+  border: 1px solid var(--line); background: var(--card); color: var(--text);
+}
+.dayPicker button { font-size: 22px; }
+.dayInfo { justify-content: space-between; margin: 6px 0; }
+.entryTop { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.entryText { flex: 1; cursor: pointer; }
+.entrySide { display: flex; gap: 6px; flex-shrink: 0; }
+.entryMore { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+
+/* While the Entries list loads (pilot fix 1): the old list dimmed, "Loading…" in the middle of the screen */
+#entriesList.loading { opacity: 0.35; pointer-events: none; }
+.loadingNote {
+  position: fixed; top: 45%; left: 50%; transform: translate(-50%, -50%); z-index: 8;
+  background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 22px;
+  font-weight: 600; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.2);
+}
+
+/* Editor under an entry (pilot fix 1): same text sizes as the rest of the page */
+.entryEditor { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.editorRow { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.editorLabel { width: 64px; flex-shrink: 0; color: var(--muted); font-size: 13px; }
+.editorRow input {
+  flex: 1; min-width: 0; font-size: 16px; /* stops the iPhone zooming in */ padding: 6px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--background); color: var(--text);
+}
+.editorNote { flex: 1; overflow-wrap: anywhere; }
+.editorButtons { display: flex; gap: 6px; margin-top: 10px; }
+.editorButtons button { flex: 1; }
+
+/* Note pop-up (pilot fix 1): on top of the page, near the top so the keyboard does not cover it */
+.popupBack {
+  position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, 0.45);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: calc(env(safe-area-inset-top) + 40px) 12px 12px;
+}
+.popup { background: var(--card); border-radius: 14px; padding: 14px; width: 100%; max-width: 480px; }
+.popup h3 { margin: 0 0 8px; font-size: 17px; }
+.popup textarea { font-size: 18px; }
+
+/* "✕ Remove" on a card: a small text button */
+.link { background: none; border: none; color: var(--bad); font-size: 12px; padding: 0 4px; }
+/* A recent entry being undone */
+.entry.fading { opacity: 0.45; }
+
+/* Settings panel (Step 8.2): one boxed section per setting */
+.setting { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 9px 10px; margin-top: 8px; }
+.setting h3 { font-size: 15px; margin: 0 0 4px; }
+.settingRow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.settingRow select, .settingRow input {
+  font-size: 16px; /* stops the iPhone zooming in */ padding: 4px 6px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--background); color: var(--text);
+}
+.settingWarning { color: var(--warn); font-size: 13px; margin: 6px 0 0; }
+/* Test-entry clean-up list (Step 8.3): the whole row is tappable to tick it */
+.cleanupRow { display: flex; gap: 8px; align-items: flex-start; padding: 7px 2px; border-top: 1px solid var(--line); }
+.cleanupRow input { width: 22px; height: 22px; flex-shrink: 0; margin-top: 1px; }
+.cleanupRow.ticked { background: var(--background); }
+
+/* "✨ Category suggested by Gemini" on a card */
+.gemini { margin-top: 4px; color: var(--accent); font-size: 13px; }

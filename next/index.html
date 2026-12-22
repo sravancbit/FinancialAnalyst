@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<!--
+  index.html - the phone page (Step 6), hosted on GitHub Pages: https://sravancbit.github.io/FinancialAnalyst/
+  Layout only:
+    config.js  where the API is, and the Google sign-in client ID
+    app.css    how it looks (compact, follows the phone's light / dark mode)
+    app.js     what it does (sign-in, mic, cards, talks to the Apps Script API)
+
+  Screens:
+    - Sign in with Google (first time on a phone, then every 30 days)
+    - The app: a header (title + signed-in name), one message banner, and THREE TABS chosen from the tab bar
+      fixed at the bottom (owner, 21-Dec-2026, Step 8.4):
+        ➕ Add      a progress bar that stays at the top while expenses wait ("1 of 3 saved" + Confirm all for cards that had to ask),
+                   the text box + 🎤 (checked automatically 1.5 s after it stops changing), the cards NEWEST FIRST
+        📋 Entries entries ADDED on a chosen day (‹ day ›, or pick a date), each with Edit / Remove;
+                   tap an entry to see its note, what was said, etc.  (replaced the "Undo recent" panel)
+        ⚙ Settings default currency, Gemini use today, sync hand edits, sign out, test clean-up (Steps 8.2/8.3)
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- viewport-fit=cover lets the page know the status bar's and home bar's real sizes (env(safe-area-inset-…)),
+       so app.css can keep the header clear of the status bar and the tab bar clear of the home bar.
+       Without it the home-screen app still draws under the status bar but the sizes read as 0 - the header
+       was blurred under the clock bar (owner, 21-Dec-2026). -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Saved to the iPhone home screen, it opens full screen like an app. -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Expenses">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Expenses</title>
+  <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
+       one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
+  <link rel="stylesheet" href="app.css?v=next-2026-12-22a">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+  <!-- Shown until app.js decides between the sign-in screen and the app; replaced by an error if the page breaks. -->
+  <p id="starting" class="starting">Starting…</p>
+  <script>
+    // Any error while the page runs is shown on screen (instead of a blank or "stuck" page), with how to recover.
+    window.addEventListener('error', function (event) {
+      var box = document.getElementById('starting');
+      box.classList.remove('hidden');
+      box.textContent = 'Something went wrong: ' + event.message + '. Please close the app fully and open it again.';
+    });
+  </script>
+  <!-- Sign in -->
+  <div id="signInScreen" class="signIn hidden">
+    <h1>Expenses <span id="buildLabelSignIn" class="buildLabel hidden"></span></h1>
+    <p>Sign in with the Google account that is on the budget sheet's Users list.</p>
+    <div id="googleButton"></div>
+    <p id="signInMessage"></p>
+  </div>
+
+  <!-- The app -->
+  <div id="app" class="hidden">
+    <header>
+      <h1>Expenses <span id="buildLabel" class="buildLabel hidden"></span></h1>
+      <div class="who" id="who"></div>
+    </header>
+
+    <!-- Messages for every tab: hand edits found on open, results, errors. -->
+    <div id="banner" class="banner hidden"></div>
+
+    <!-- ➕ Add tab -->
+    <div id="addView" class="view">
+      <!-- Stays at the top of the screen while there are expenses to confirm. -->
+      <div id="progress" class="progress hidden">
+        <span id="progressText"></span>
+        <button id="confirmAll" class="primary small" type="button">Confirm all</button>
+      </div>
+
+      <form id="sayForm" autocomplete="off">
+        <textarea id="sentence" rows="2" placeholder="Type, or tap the keyboard 🎤 - e.g. dinner 45 and grab 12 yesterday"></textarea>
+        <div class="inputButtons">
+          <button id="mic" class="secondary hidden" type="button">🎤 Speak</button>
+          <button id="check" class="primary" type="submit">Check now</button>
+        </div>
+      </form>
+
+      <div id="cards"></div>
+    </div>
+
+    <!-- 📋 Entries tab (Step 8.4): the entries ADDED on one day; tap the date to pick any day from a calendar. -->
+    <div id="entriesView" class="view hidden">
+      <div class="dayPicker">
+        <button id="dayBack" class="secondary topButton" type="button" aria-label="Previous day">‹</button>
+        <input id="dayInput" type="date">
+        <button id="dayNext" class="secondary topButton" type="button" aria-label="Next day">›</button>
+      </div>
+      <div class="settingRow dayInfo">
+        <span id="dayTotal" class="tip"></span>
+        <button id="dayToday" class="secondary small hidden" type="button">Today</button>
+      </div>
+      <div id="entriesList"></div>
+      <div id="entriesLoading" class="loadingNote hidden">Loading…</div>
+    </div>
+
+    <!-- Note pop-up (pilot fix 1): changes an entry's note in a big text box, on top of the Entries tab -->
+    <div id="notePopup" class="popupBack hidden">
+      <div class="popup">
+        <h3>Note</h3>
+        <textarea id="noteText" rows="3"></textarea>
+        <div class="inputButtons">
+          <button id="noteMic" class="secondary" type="button">🎤 Speak</button>
+          <button id="noteUpdate" class="primary" type="button">Update</button>
+          <button id="noteCancel" class="secondary" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ⚙ Settings tab (Steps 8.2/8.3). More settings can be added as new sections. -->
+    <div id="settingsView" class="view hidden">
+      <section class="setting">
+        <h3>Expense Tracker sheet</h3>
+        <p class="tip">The budget workbook (Track tab) in Google Sheets.</p>
+        <a id="sheetLink" class="hidden" href="#" target="_blank" rel="noopener">Open the Google Sheet ↗</a>
+      </section>
+      <section class="setting">
+        <h3>Default currency</h3>
+        <p class="tip">Used when no currency is said. "Dollars" always means SGD. The Track tab stays in SGD.
+          Saved expenses never change.</p>
+        <div>Now: <b id="currentCurrency">…</b></div>
+        <div class="settingRow">
+          <select id="newCurrency"></select>
+          <span>from</span>
+          <input id="currencyFrom" type="date">
+          <button id="saveCurrency" class="primary small" type="button">Change</button>
+        </div>
+        <p id="currencyWarning" class="settingWarning hidden"></p>
+        <div id="currencyHistory"></div>
+      </section>
+
+      <section class="setting">
+        <h3>Gemini today</h3>
+        <div id="geminiUsage">…</div>
+        <p class="tip">Free tier only. Gemini is asked only when the keywords cannot pick a category.</p>
+      </section>
+
+      <!-- Step 8.5: how long the latest save took, step by step (for testing; can be removed later). -->
+      <section class="setting">
+        <h3>Save speed (latest save)</h3>
+        <div id="lastSaveSpeed" class="entryDetail">…</div>
+      </section>
+
+      <section class="setting">
+        <h3>Hand edits in the sheet</h3>
+        <button id="syncNow" class="secondary small" type="button">Sync hand edits now</button>
+        <p class="tip">Logs changes typed straight into the Track tab, without the usual 30-minute wait.</p>
+      </section>
+
+      <section class="setting">
+        <h3>Signed in</h3>
+        <div class="settingRow"><span>as <b id="settingsWho"></b></span>
+          <button id="signOut" class="danger small" type="button">Sign out</button></div>
+      </section>
+
+      <!-- Step 8.3: one-time clean-up of test entries before go-live (can be used again later if needed). -->
+      <section class="setting">
+        <h3>Clean up test entries</h3>
+        <p class="tip">Lists every entry made in the app or by hand (not the amounts that were in the sheet
+          before the app). Tick the test ones and undo them: the amount leaves the Track cell and the Log row
+          is marked Undone (never deleted).</p>
+        <button id="showCleanup" class="secondary small" type="button">Show all entries</button>
+        <div id="cleanupArea" class="hidden">
+          <div class="settingRow">
+            <button id="tickNone" class="secondary small" type="button">Untick all</button>
+            <button id="undoTicked" class="danger small" type="button" disabled>Undo ticked (0)</button>
+          </div>
+          <div id="cleanupList"></div>
+        </div>
+      </section>
+    </div>
+
+    <!-- The tab bar, fixed at the bottom of the screen -->
+    <nav class="tabBar">
+      <button id="tabAdd" class="tab chosen" type="button">➕<span>Add</span></button>
+      <button id="tabEntries" class="tab" type="button">📋<span>Entries</span></button>
+      <button id="tabSettings" class="tab" type="button">⚙<span>Settings</span></button>
+    </nav>
+  </div>
+
+  <script src="config.js?v=next-2026-12-22a"></script>
+  <script src="app.js?v=next-2026-12-22a"></script>
+</body>
+</html>
