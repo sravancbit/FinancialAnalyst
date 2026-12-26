@@ -1270,7 +1270,7 @@ function setUpNotePopup() {
 //     no rate). The months and currencies picked are not remembered after the app restarts.
 //   - A cell: the amount spent, its budget small underneath. Red = over budget, green = under or equal; with no
 //     budget: red if anything was spent, grey if nothing, green for a refund. A category with no budget and no
-//     spending in every shown month is hidden; the Total row adds up the shown ones.
+//     spending in every shown month is hidden; the Total row (first, under the month names) adds up the shown ones.
 //   - Whole numbers only, always rounded UP (away from zero for refunds); a total is the exact sum rounded up.
 // The numbers come from the server's getHistoryTotals (HistoryTab.js): every month, both currencies, at once.
 // Tap a cell (or a Total) for the list behind it (Step 5, below the grid code).
@@ -1429,16 +1429,8 @@ function drawHistory() {
   historyState.months.forEach(function (month) { grid.appendChild(historyMonthHeader(month)); });
 
   const categories = historyVisibleCategories();
-  categories.forEach(function (category) {
-    grid.appendChild(make('div', 'historyName', category.label));
-    historyState.months.forEach(function (month) {
-      const cell = historyCell(month, historySpent(month, category.name), historyBudget(month, category.name));
-      cell.addEventListener('click', function () { openHistoryItems(month, [category.name], category.label); });
-      grid.appendChild(cell);
-    });
-  });
-
-  // Total: the shown categories added up exactly, then rounded up once.
+  // Total first, right under the month names (owner, 26-Dec-2026): the shown categories added up exactly, then
+  // rounded up once.
   grid.appendChild(make('div', 'historyName historyTotal', 'Total'));
   historyState.months.forEach(function (month) {
     let spent = 0;
@@ -1452,6 +1444,15 @@ function drawHistory() {
     const names = categories.map(function (category) { return category.name; });
     cell.addEventListener('click', function () { if (names.length) openHistoryItems(month, names, 'Total'); });
     grid.appendChild(cell);
+  });
+
+  categories.forEach(function (category) {
+    grid.appendChild(make('div', 'historyName', category.label));
+    historyState.months.forEach(function (month) {
+      const cell = historyCell(month, historySpent(month, category.name), historyBudget(month, category.name));
+      cell.addEventListener('click', function () { openHistoryItems(month, [category.name], category.label); });
+      grid.appendChild(cell);
+    });
   });
 
   const earliest = historyState.months[0];

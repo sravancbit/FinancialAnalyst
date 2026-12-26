@@ -226,7 +226,7 @@ body {
 .historyCell.over .historySpent { color: var(--bad); }
 .historyCell.under .historySpent { color: var(--good); }
 .historyCell.none .historySpent { color: var(--muted); }
-.historyGrid > .historyTotal { font-weight: 700; border-bottom: none; border-top: 2px solid var(--line); }
+.historyGrid > .historyTotal { font-weight: 700; border-bottom: 2px solid var(--line); } /* Total: the first row */
 
 /* Month list pop-up: months newest first, a heading per budget year. */
 .monthList { max-height: 60vh; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
