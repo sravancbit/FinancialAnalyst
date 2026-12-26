@@ -196,6 +196,7 @@ function keepSessionUntil(expiresAt) {
 function signOut() {
   const session = readSession();
   localStorage.removeItem(SESSION_STORAGE_KEY);
+  localStorage.removeItem(HISTORY_STORAGE_KEY); // the History numbers kept on the phone go with the sign-in
   if (session) postToApi({ action: 'signOut', sessionToken: session.sessionToken });
   showSignIn();
 }
@@ -1262,11 +1263,11 @@ function setUpNotePopup() {
 
 // ---------------------------------------------------------------------------
 // 📊 History tab - MVP1.2 Step 4 (owner, 25/26-Dec-2026). Spent and budget per category, months side by side.
-//   - Opens on the previous month and this month (oldest left). Tap a month name to pick another; [+ Earlier]
+//   - Opens on the previous month and this month (oldest left). The last numbers are kept on the phone (Step 6). Tap a month name to pick another; [+ Earlier]
 //     adds the month before the earliest shown; × removes an added month. More than 3 months scroll sideways
 //     with the category names fixed.
 //   - Each month has its own S$ | ₹ switch, starting in today's default currency (₹ greyed when the month has
-//     no rate). Nothing here is remembered after the app restarts.
+//     no rate). The months and currencies picked are not remembered after the app restarts.
 //   - A cell: the amount spent, its budget small underneath. Red = over budget, green = under or equal; with no
 //     budget: red if anything was spent, grey if nothing, green for a refund. A category with no budget and no
 //     spending in every shown month is hidden; the Total row adds up the shown ones.
@@ -1283,16 +1284,46 @@ const historyState = {
   picking: null,    // the month whose name was tapped (the month list is open), or null
 };
 
+// Step 6 (26-Dec-2026): the last answer is kept on the phone, so after the app restarts the grid shows at once from it
+// while the fresh numbers load quietly (about 25-130 KB; removed on sign-out). Only the numbers are kept - the months
+// and currencies picked still start afresh.
+const HISTORY_STORAGE_KEY = STORAGE_PREFIX + 'expenseTrackerHistory';
+
 function loadHistory() {
+  if (!historyState.answer) {
+    const kept = readKeptHistory();
+    if (kept) useHistoryAnswer(kept);
+  }
   showHistoryLoading(!historyState.answer);
   callServer('getHistoryTotals', [], function (answer) {
     showHistoryLoading(false);
-    historyState.answer = answer;
-    if (!historyState.months.length) openOnThisMonth(answer);
-    // A month no longer in the answer (e.g. after the yearly rollover) is dropped.
-    historyState.months = historyState.months.filter(function (month) { return answer.byMonth[month]; });
-    drawHistory();
+    keepHistory(answer);
+    useHistoryAnswer(answer);
   }, function () { showHistoryLoading(false); });
+}
+
+/** Shows an answer (kept or fresh). A new month since the kept one (e.g. on the 25th) opens on the new month. */
+function useHistoryAnswer(answer) {
+  const newMonth = historyState.answer && historyState.answer.thisMonth !== answer.thisMonth;
+  historyState.answer = answer;
+  if (!historyState.months.length || newMonth) {
+    historyState.added = {};
+    openOnThisMonth(answer);
+  }
+  // A month no longer in the answer (e.g. after the yearly rollover) is dropped.
+  historyState.months = historyState.months.filter(function (month) { return answer.byMonth[month]; });
+  drawHistory();
+}
+
+function readKeptHistory() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY));
+    return kept && kept.byMonth && kept.months ? kept : null;
+  } catch (problem) { return null; }
+}
+
+function keepHistory(answer) {
+  try { localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(answer)); } catch (problem) { /* storage full: loads as before next time */ }
 }
 
 function showHistoryLoading(loading) {
