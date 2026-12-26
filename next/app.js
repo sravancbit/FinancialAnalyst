@@ -52,7 +52,7 @@ const SESSION_STORAGE_KEY = STORAGE_PREFIX + 'expenseTrackerSession';
 // automatically, so an expense can never be logged twice.
 const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'listEntriesForDay',
   'getPhoneReader', 'rateForPage', 'suggestCategoryForPage',
-  'getSettings', 'listEntriesForCleanup'];
+  'getSettings', 'listEntriesForCleanup', 'getHistoryTotals', 'getHistoryItems'];
 const RETRY_WAIT_SECONDS = [1, 3]; // wait 1 s, then 3 s, before giving up
 // A request with no answer by then counts as failed. Changes get longer: undoing many entries at once takes time.
 const READ_TIMEOUT_SECONDS = 30;
@@ -929,10 +929,10 @@ function readyToConfirm() {
 // Tabs (Step 8.4): ➕ Add · 📋 Entries · ⚙ Settings, chosen from the bar at the bottom.
 // ---------------------------------------------------------------------------
 
-const TABS = { add: 'addView', entries: 'entriesView', settings: 'settingsView' };
-const TAB_BUTTONS = { add: 'tabAdd', entries: 'tabEntries', settings: 'tabSettings' };
+const TABS = { add: 'addView', entries: 'entriesView', history: 'historyView', settings: 'settingsView' };
+const TAB_BUTTONS = { add: 'tabAdd', entries: 'tabEntries', history: 'tabHistory', settings: 'tabSettings' };
 
-/** Shows one tab; Entries and Settings load fresh data each time they are opened. */
+/** Shows one tab; Entries, History and Settings load fresh data each time they are opened. */
 function showTab(name) {
   Object.keys(TABS).forEach(function (tab) {
     $(TABS[tab]).classList.toggle('hidden', tab !== name);
@@ -941,6 +941,7 @@ function showTab(name) {
   hideBanner();
   window.scrollTo(0, 0);
   if (name === 'entries') loadDay(entriesState.day || todayInput());
+  if (name === 'history') loadHistory();
   if (name === 'settings') loadSettings();
 }
 
@@ -1260,6 +1261,242 @@ function setUpNotePopup() {
 }
 
 // ---------------------------------------------------------------------------
+// 📊 History tab - MVP1.2 Step 4 (owner, 25/26-Dec-2026). Spent and budget per category, months side by side.
+//   - Opens on the previous month and this month (oldest left). Tap a month name to pick another; [+ Earlier]
+//     adds the month before the earliest shown; × removes an added month. More than 3 months scroll sideways
+//     with the category names fixed.
+//   - Each month has its own S$ | ₹ switch, starting in today's default currency (₹ greyed when the month has
+//     no rate). Nothing here is remembered after the app restarts.
+//   - A cell: the amount spent, its budget small underneath. Red = over budget, green = under or equal; with no
+//     budget: red if anything was spent, grey if nothing, green for a refund. A category with no budget and no
+//     spending in every shown month is hidden; the Total row adds up the shown ones.
+//   - Whole numbers only, always rounded UP (away from zero for refunds); a total is the exact sum rounded up.
+// The numbers come from the server's getHistoryTotals (HistoryTab.js): every month, both currencies, at once.
+// ---------------------------------------------------------------------------
+
+const historyState = {
+  answer: null,     // the last getHistoryTotals answer
+  months: [],       // the months shown, oldest first: ['Nov-2026', 'Dec-2026']
+  added: {},        // { 'Oct-2026': true } months added with [+ Earlier] (they get ×)
+  currency: {},     // { 'Nov-2026': 'SGD' | 'INR' } chosen per month
+  picking: null,    // the month whose name was tapped (the month list is open), or null
+};
+
+function loadHistory() {
+  showHistoryLoading(!historyState.answer);
+  callServer('getHistoryTotals', [], function (answer) {
+    showHistoryLoading(false);
+    historyState.answer = answer;
+    if (!historyState.months.length) openOnThisMonth(answer);
+    // A month no longer in the answer (e.g. after the yearly rollover) is dropped.
+    historyState.months = historyState.months.filter(function (month) { return answer.byMonth[month]; });
+    drawHistory();
+  }, function () { showHistoryLoading(false); });
+}
+
+function showHistoryLoading(loading) {
+  $('historyLoading').classList.toggle('hidden', !loading);
+}
+
+/** First open: the previous month and this month (just this month if it is the first one there is). */
+function openOnThisMonth(answer) {
+  const at = answer.months.indexOf(answer.thisMonth);
+  historyState.months = at > 0 ? [answer.months[at - 1], answer.thisMonth] : [answer.thisMonth];
+}
+
+/** Today's default currency, from the currency history the start-up gave the phone ('SGD' until it has arrived). */
+function todaysCurrency() {
+  const history = (state.readerData && state.readerData.currencyHistory) || [];
+  const now = new Date();
+  let currency = 'SGD';
+  history.forEach(function (row) { if (new Date(row.from) <= now) currency = row.currency; });
+  return currency;
+}
+
+/** The currency a month is shown in: the one chosen, else today's default - SGD when the month has no rate. */
+function historyCurrencyOf(month) {
+  const chosen = historyState.currency[month] || todaysCurrency();
+  return chosen === 'INR' && historyState.answer.byMonth[month].inrPerSgd ? 'INR' : 'SGD';
+}
+
+// ----- Numbers -----
+
+/**
+ * Whole number, always rounded UP - away from zero, so a refund of -12.40 shows -13 (owner, 26-Dec-2026).
+ * Rounded to cents first, so 1447.0000001 (a sum's leftover) stays 1447.
+ */
+function roundUpWhole(amount) {
+  const cents = Math.round(Math.abs(amount) * 100);
+  const whole = Math.ceil(cents / 100);
+  return amount < 0 ? -whole : whole;
+}
+
+/** 1447 -> '1,447'; in rupees with Indian grouping: 104908 -> '1,04,908'. */
+function wholeNumberText(amount, currency) {
+  const whole = roundUpWhole(amount);
+  const digits = String(Math.abs(whole));
+  let text;
+  if (currency === 'INR' && digits.length > 3) {
+    text = digits.slice(0, -3).replace(/\B(?=(\d{2})+(?!\d))/g, ',') + ',' + digits.slice(-3);
+  } else {
+    text = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  }
+  return (whole < 0 ? '-' : '') + text;
+}
+
+/** Spent / budget of one category in one month, in the month's currency (0 / null when there is none). */
+function historySpent(month, category) {
+  const spent = historyState.answer.byMonth[month].spent[category];
+  if (!spent) return 0;
+  return (historyCurrencyOf(month) === 'INR' ? spent.inr : spent.sgd) || 0;
+}
+function historyBudget(month, category) {
+  const budget = historyState.answer.byMonth[month].budget[category];
+  if (!budget) return null;
+  const amount = historyCurrencyOf(month) === 'INR' ? budget.inr : budget.sgd;
+  return amount ? amount : null;
+}
+
+/** The colour of a cell (owner, 25-Dec-2026): 'over' red, 'under' green, 'none' grey. */
+function historyColour(spent, budget) {
+  if (budget === null) return spent > 0 ? 'over' : (spent < 0 ? 'under' : 'none');
+  return spent > budget ? 'over' : 'under';
+}
+
+/** The categories with a budget or spending in at least one shown month, in Track order. */
+function historyVisibleCategories() {
+  return historyState.answer.categories.filter(function (category) {
+    return historyState.months.some(function (month) {
+      return historySpent(month, category.name) !== 0 || historyBudget(month, category.name) !== null;
+    });
+  });
+}
+
+// ----- Drawing -----
+
+function drawHistory() {
+  const answer = historyState.answer;
+  if (!answer) return;
+  const grid = $('historyGrid');
+  grid.innerHTML = '';
+  grid.style.gridTemplateColumns = 'minmax(92px, 1.2fr) repeat(' + historyState.months.length + ', minmax(84px, 1fr))';
+  grid.appendChild(make('div', 'historyCorner', ''));
+  historyState.months.forEach(function (month) { grid.appendChild(historyMonthHeader(month)); });
+
+  const categories = historyVisibleCategories();
+  categories.forEach(function (category) {
+    grid.appendChild(make('div', 'historyName', category.label));
+    historyState.months.forEach(function (month) {
+      grid.appendChild(historyCell(month, historySpent(month, category.name), historyBudget(month, category.name)));
+    });
+  });
+
+  // Total: the shown categories added up exactly, then rounded up once.
+  grid.appendChild(make('div', 'historyName historyTotal', 'Total'));
+  historyState.months.forEach(function (month) {
+    let spent = 0;
+    let budget = 0;
+    categories.forEach(function (category) {
+      spent += historySpent(month, category.name);
+      budget += historyBudget(month, category.name) || 0;
+    });
+    const cell = historyCell(month, spent, budget ? budget : null);
+    cell.classList.add('historyTotal');
+    grid.appendChild(cell);
+  });
+
+  const earliest = historyState.months[0];
+  $('historyEarlier').disabled = answer.months.indexOf(earliest) <= 0;
+}
+
+/** A month's column heading: its name (tap = pick another month), × for an added month, and the S$ | ₹ switch. */
+function historyMonthHeader(month) {
+  const header = make('div', 'historyMonth', '');
+  const top = make('div', 'historyMonthTop', '');
+  top.appendChild(makeButton(month.replace('-', ' '), 'historyMonthName', function () { openMonthPicker(month); }));
+  if (historyState.added[month]) top.appendChild(makeButton('×', 'historyRemove', function () { removeHistoryMonth(month); }));
+  header.appendChild(top);
+
+  const switcher = make('div', 'historySwitch', '');
+  const current = historyCurrencyOf(month);
+  [['SGD', 'S$'], ['INR', '₹']].forEach(function (pair) {
+    const button = makeButton(pair[1], pair[0] === current ? 'chosen' : '', function () {
+      historyState.currency[month] = pair[0];
+      drawHistory();
+    });
+    if (pair[0] === 'INR' && !historyState.answer.byMonth[month].inrPerSgd) button.disabled = true;
+    switcher.appendChild(button);
+  });
+  header.appendChild(switcher);
+  return header;
+}
+
+/** One cell: the amount spent, the budget small underneath, coloured. */
+function historyCell(month, spent, budget) {
+  const cell = make('div', 'historyCell ' + historyColour(spent, budget), '');
+  const currency = historyCurrencyOf(month);
+  cell.appendChild(make('div', 'historySpent', wholeNumberText(spent, currency)));
+  cell.appendChild(make('div', 'historyBudget', budget === null ? '' : wholeNumberText(budget, currency)));
+  return cell;
+}
+
+/** [+ Earlier]: adds the month before the earliest one shown. */
+function addEarlierHistoryMonth() {
+  const months = historyState.answer.months;
+  const at = months.indexOf(historyState.months[0]);
+  if (at <= 0) return;
+  const month = months[at - 1];
+  historyState.months.unshift(month);
+  historyState.added[month] = true;
+  drawHistory();
+}
+
+function removeHistoryMonth(month) {
+  historyState.months = historyState.months.filter(function (shown) { return shown !== month; });
+  delete historyState.added[month];
+  drawHistory();
+}
+
+// ----- Picking a month (tap on a month name) -----
+
+/** The list of every month, newest first, grouped by budget year ("Nov 2026 - Oct 2027"); shown months greyed. */
+function openMonthPicker(month) {
+  historyState.picking = month;
+  const list = $('monthList');
+  list.innerHTML = '';
+  const answer = historyState.answer;
+  let year = null;
+  answer.months.slice().reverse().forEach(function (label) {
+    const budgetYear = answer.byMonth[label].budgetYear;
+    if (budgetYear !== year) {
+      year = budgetYear;
+      list.appendChild(make('div', 'monthYear', 'Nov ' + (Number(budgetYear) - 1) + ' – Oct ' + budgetYear));
+    }
+    const button = makeButton(label.replace('-', ' '), 'secondary small monthChoice', function () { pickHistoryMonth(label); });
+    if (historyState.months.indexOf(label) !== -1) button.disabled = true;
+    list.appendChild(button);
+  });
+  $('monthPopup').classList.remove('hidden');
+}
+
+function closeMonthPicker() {
+  historyState.picking = null;
+  $('monthPopup').classList.add('hidden');
+}
+
+/** The picked month takes the tapped month's place; the columns stay oldest first. */
+function pickHistoryMonth(label) {
+  const old = historyState.picking;
+  closeMonthPicker();
+  if (!old || historyState.months.indexOf(label) !== -1) return;
+  historyState.months = historyState.months.map(function (month) { return month === old ? label : month; });
+  if (historyState.added[old]) { delete historyState.added[old]; historyState.added[label] = true; }
+  const order = historyState.answer.months;
+  historyState.months.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
+  drawHistory();
+}
+
+// ---------------------------------------------------------------------------
 // ⚙ Settings tab - Step 8.2. Each setting is its own section in index.html; add new ones the same way.
 // ---------------------------------------------------------------------------
 
@@ -1463,7 +1700,10 @@ function startPage() {
   $('confirmAll').addEventListener('click', confirmAll);
   $('tabAdd').addEventListener('click', function () { showTab('add'); });
   $('tabEntries').addEventListener('click', function () { showTab('entries'); });
+  $('tabHistory').addEventListener('click', function () { showTab('history'); });
   $('tabSettings').addEventListener('click', function () { showTab('settings'); });
+  $('historyEarlier').addEventListener('click', addEarlierHistoryMonth);
+  $('monthCancel').addEventListener('click', closeMonthPicker);
   $('dayBack').addEventListener('click', function () { loadDay(shiftDay(entriesState.day, -1)); });
   $('dayNext').addEventListener('click', function () { loadDay(shiftDay(entriesState.day, 1)); });
   $('dayToday').addEventListener('click', function () { loadDay(todayInput()); });

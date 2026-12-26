@@ -32,7 +32,7 @@
   <title>Expenses</title>
   <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
        one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
-  <link rel="stylesheet" href="app.css?v=next-2026-12-22a">
+  <link rel="stylesheet" href="app.css?v=next-2026-12-26a">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -111,6 +111,28 @@
       </div>
     </div>
 
+    <!-- 📊 History tab (MVP1.2 Step 4): spent vs budget per category, months side by side; tap a month name to pick another. -->
+    <div id="historyView" class="view hidden">
+      <div id="historyScroll" class="historyScroll">
+        <div id="historyGrid" class="historyGrid"></div>
+      </div>
+      <div class="settingRow">
+        <button id="historyEarlier" class="secondary small" type="button">+ Earlier month</button>
+      </div>
+      <div id="historyLoading" class="loadingNote hidden">Loading…</div>
+    </div>
+
+    <!-- Month list (History tab): tap a month name to show another month in its place. -->
+    <div id="monthPopup" class="popupBack hidden">
+      <div class="popup">
+        <h3>Pick a month</h3>
+        <div id="monthList" class="monthList"></div>
+        <div class="inputButtons">
+          <button id="monthCancel" class="secondary" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ⚙ Settings tab (Steps 8.2/8.3). More settings can be added as new sections. -->
     <div id="settingsView" class="view hidden">
       <section class="setting">
@@ -178,11 +200,12 @@
     <nav class="tabBar">
       <button id="tabAdd" class="tab chosen" type="button">➕<span>Add</span></button>
       <button id="tabEntries" class="tab" type="button">📋<span>Entries</span></button>
+      <button id="tabHistory" class="tab" type="button">📊<span>History</span></button>
       <button id="tabSettings" class="tab" type="button">⚙<span>Settings</span></button>
     </nav>
   </div>
 
-  <script src="config.js?v=next-2026-12-22a"></script>
-  <script src="app.js?v=next-2026-12-22a"></script>
+  <script src="config.js?v=next-2026-12-26a"></script>
+  <script src="app.js?v=next-2026-12-26a"></script>
 </body>
 </html>

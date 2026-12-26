@@ -205,3 +205,30 @@ body {
 
 /* "✨ Category suggested by Gemini" on a card */
 .gemini { margin-top: 4px; color: var(--accent); font-size: 13px; }
+
+/* 📊 History tab (MVP1.2 Step 4): a grid, category names fixed on the left while the months scroll sideways. */
+.historyScroll { overflow-x: auto; margin-top: 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.historyGrid { display: grid; min-width: max-content; font-variant-numeric: tabular-nums; }
+.historyGrid > div { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.historyCorner, .historyName { position: sticky; left: 0; z-index: 1; background: var(--card); border-right: 1px solid var(--line); }
+.historyName { font-size: 14px; display: flex; align-items: center; }
+.historyMonth { text-align: center; }
+.historyMonthTop { display: flex; justify-content: center; align-items: center; gap: 2px; }
+.historyMonthName { background: none; border: none; color: var(--accent); font-weight: 600; font-size: 14px; padding: 2px 4px; text-decoration: underline dotted; }
+.historyRemove { background: none; border: none; color: var(--muted); font-size: 18px; padding: 0 4px; line-height: 1; }
+.historySwitch { display: flex; justify-content: center; gap: 4px; margin-top: 4px; }
+.historySwitch button { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 2px 8px; font-size: 13px; }
+.historySwitch button.chosen { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.historySwitch button:disabled { opacity: 0.35; }
+.historyCell { text-align: right; }
+.historySpent { font-size: 15px; font-weight: 600; }
+.historyBudget { font-size: 11px; color: var(--muted); min-height: 13px; }
+.historyCell.over .historySpent { color: var(--bad); }
+.historyCell.under .historySpent { color: var(--good); }
+.historyCell.none .historySpent { color: var(--muted); }
+.historyGrid > .historyTotal { font-weight: 700; border-bottom: none; border-top: 2px solid var(--line); }
+
+/* Month list pop-up: months newest first, a heading per budget year. */
+.monthList { max-height: 60vh; overflow-y: auto; display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.monthYear { width: 100%; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.monthChoice:disabled { opacity: 0.4; }
