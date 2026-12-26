@@ -52,7 +52,7 @@ const SESSION_STORAGE_KEY = STORAGE_PREFIX + 'expenseTrackerSession';
 // automatically, so an expense can never be logged twice.
 const SAFE_TO_RETRY = ['getStartupData', 'previewForPage', 'updateCardForPage', 'listEntriesForDay',
   'getPhoneReader', 'rateForPage', 'suggestCategoryForPage',
-  'getSettings', 'listEntriesForCleanup', 'getHistoryTotals', 'getHistoryItems'];
+  'getSettings', 'listEntriesForCleanup', 'getHistoryTotals', 'getHistoryItems', 'getHistoryMonthItems'];
 const RETRY_WAIT_SECONDS = [1, 3]; // wait 1 s, then 3 s, before giving up
 // A request with no answer by then counts as failed. Changes get longer: undoing many entries at once takes time.
 const READ_TIMEOUT_SECONDS = 30;
@@ -1272,6 +1272,7 @@ function setUpNotePopup() {
 //     spending in every shown month is hidden; the Total row adds up the shown ones.
 //   - Whole numbers only, always rounded UP (away from zero for refunds); a total is the exact sum rounded up.
 // The numbers come from the server's getHistoryTotals (HistoryTab.js): every month, both currencies, at once.
+// Tap a cell (or a Total) for the list behind it (Step 5, below the grid code).
 // ---------------------------------------------------------------------------
 
 const historyState = {
@@ -1387,7 +1388,9 @@ function drawHistory() {
   categories.forEach(function (category) {
     grid.appendChild(make('div', 'historyName', category.label));
     historyState.months.forEach(function (month) {
-      grid.appendChild(historyCell(month, historySpent(month, category.name), historyBudget(month, category.name)));
+      const cell = historyCell(month, historySpent(month, category.name), historyBudget(month, category.name));
+      cell.addEventListener('click', function () { openHistoryItems(month, [category.name], category.label); });
+      grid.appendChild(cell);
     });
   });
 
@@ -1402,6 +1405,8 @@ function drawHistory() {
     });
     const cell = historyCell(month, spent, budget ? budget : null);
     cell.classList.add('historyTotal');
+    const names = categories.map(function (category) { return category.name; });
+    cell.addEventListener('click', function () { if (names.length) openHistoryItems(month, names, 'Total'); });
     grid.appendChild(cell);
   });
 
@@ -1494,6 +1499,184 @@ function pickHistoryMonth(label) {
   const order = historyState.answer.months;
   historyState.months.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
   drawHistory();
+}
+
+// ----- The list behind one amount (MVP1.2 Step 5, owner 26-Dec-2026) -----
+// Tap a cell: a pop-up lists what makes up that amount - this year the entries (date, note, who added it), earlier
+// months and EMI the pieces of the month total. Tap a Total: the same for every category shown, under a heading
+// per category. S$ and ₹ side by side, a third currency's original small underneath; 20 items a page. A list seen
+// before shows at once and is quietly refreshed (kept only while the app is open).
+
+const HISTORY_ITEMS_PER_PAGE = 20;
+const historyItemsState = {
+  kept: {},     // { 'Nov-2026|EatOut': [list, ...] } lists already loaded (a list = one getHistoryItems answer)
+  key: null,    // the pop-up's list, or null when it is closed
+  title: '',
+  page: 0,
+};
+
+/** Opens the pop-up for these categories in one month (one category = a cell, several = the Total row). */
+function openHistoryItems(month, categories, title) {
+  const key = month + '|' + categories.join(',');
+  historyItemsState.key = key;
+  historyItemsState.title = title + ' · ' + month.replace('-', ' ');
+  historyItemsState.page = 0;
+  $('itemsPopup').classList.remove('hidden');
+  drawHistoryItems();
+
+  const keep = function (lists) {
+    historyItemsState.kept[key] = lists;
+    if (historyItemsState.key === key) drawHistoryItems();
+  };
+  const failed = function () {
+    if (historyItemsState.key === key && !historyItemsState.kept[key]) $('itemsLoading').textContent = 'Could not load - please try again.';
+  };
+  if (categories.length === 1) {
+    callServer('getHistoryItems', [categories[0], month], function (list) { keep([list]); }, failed);
+  } else {
+    callServer('getHistoryMonthItems', [categories, month], function (answer) { keep(answer.lists); }, failed);
+  }
+}
+
+function closeHistoryItems() {
+  historyItemsState.key = null;
+  $('itemsPopup').classList.add('hidden');
+}
+
+function moveHistoryItemsPage(step) {
+  historyItemsState.page += step;
+  drawHistoryItems();
+}
+
+/** Draws the pop-up from the kept lists ("Loading…" when there are none yet). */
+function drawHistoryItems() {
+  const lists = historyItemsState.kept[historyItemsState.key];
+  $('itemsTitle').textContent = historyItemsState.title;
+  $('itemsLoading').textContent = 'Loading…';
+  $('itemsLoading').classList.toggle('hidden', !!lists);
+  ['itemsTotal', 'itemsNote', 'itemsList', 'itemsPager'].forEach(function (id) { $(id).innerHTML = ''; });
+  if (!lists) return;
+
+  const rows = historyItemRows(lists);
+  const pages = Math.max(1, Math.ceil(rows.filter(function (row) { return row.item; }).length / HISTORY_ITEMS_PER_PAGE));
+  historyItemsState.page = Math.min(Math.max(historyItemsState.page, 0), pages - 1);
+
+  drawHistoryItemsTotal(lists);
+  const note = lists[0].monthNote;
+  $('itemsNote').textContent = note || '';
+  $('itemsNote').classList.toggle('hidden', !note);
+
+  const list = $('itemsList');
+  if (!rows.length) { list.appendChild(make('div', 'itemsEmpty', 'Nothing spent')); return; }
+  const heading = make('div', 'itemRow itemsColumns', '');
+  heading.appendChild(make('div', 'itemText', ''));
+  heading.appendChild(make('div', 'itemAmount', 'S$'));
+  heading.appendChild(make('div', 'itemAmount', '₹'));
+  list.appendChild(heading);
+  historyItemsPage(rows, historyItemsState.page).forEach(function (row) {
+    list.appendChild(row.item ? historyItemRow(row.item) : historyItemsHeading(row.list));
+  });
+  if (pages > 1) drawHistoryItemsPager(rows, pages);
+}
+
+/** The total at the top: S$ · ₹ · number of items (₹ left out when there is no rate). Exact sum, rounded up once. */
+function drawHistoryItemsTotal(lists) {
+  let sgd = 0;
+  let inr = 0;
+  let count = 0;
+  lists.forEach(function (list) {
+    sgd += list.total.sgd;
+    inr = inr === null || list.total.inr === null ? null : inr + list.total.inr;
+    count += list.total.count;
+  });
+  const parts = ['S$ ' + wholeNumberText(sgd, 'SGD')];
+  if (inr !== null) parts.push('₹ ' + wholeNumberText(inr, 'INR'));
+  parts.push(count + (count === 1 ? ' item' : ' items'));
+  $('itemsTotal').textContent = parts.join(' · ');
+}
+
+/**
+ * The lists as rows in order: with several categories, a heading row before each category that has items
+ * ({ list }), then its items ({ item, list }). One category: just its items.
+ */
+function historyItemRows(lists) {
+  const rows = [];
+  lists.forEach(function (list) {
+    if (!list.items.length) return;
+    if (lists.length > 1) rows.push({ list: list });
+    list.items.forEach(function (item) { rows.push({ item: item, list: list }); });
+  });
+  return rows;
+}
+
+/** The rows of one page: 20 items, with their category's heading again when a page starts in the middle of one. */
+function historyItemsPage(rows, page) {
+  const items = rows.filter(function (row) { return row.item; });
+  const shown = items.slice(page * HISTORY_ITEMS_PER_PAGE, (page + 1) * HISTORY_ITEMS_PER_PAGE);
+  const result = [];
+  shown.forEach(function (row, index) {
+    const startsCategory = index === 0 || shown[index - 1].list !== row.list;
+    if (startsCategory && rows.some(function (other) { return !other.item && other.list === row.list; })) result.push({ list: row.list });
+    result.push(row);
+  });
+  return result;
+}
+
+/** A category's heading in the Total list: its name and its total. */
+function historyItemsHeading(list) {
+  const row = make('div', 'itemRow itemsHeading', '');
+  row.appendChild(make('div', 'itemText', historyCategoryLabel(list.category)));
+  row.appendChild(make('div', 'itemAmount', wholeNumberText(list.total.sgd, 'SGD')));
+  row.appendChild(make('div', 'itemAmount', list.total.inr === null ? '' : wholeNumberText(list.total.inr, 'INR')));
+  return row;
+}
+
+/**
+ * One item. An entry: its note, then "1 Dec · who added it" small; a piece: where it came from (e.g. "Groc Reg"),
+ * if known. S$ and ₹ on the right; a third currency's original small under the S$ amount.
+ */
+function historyItemRow(item) {
+  const row = make('div', 'itemRow', '');
+  const text = make('div', 'itemText', '');
+  if (item.date !== undefined) {
+    text.appendChild(make('div', 'itemNote', item.note || ''));
+    text.appendChild(make('div', 'itemWho', historyDayText(item.date) + (item.addedBy ? ' · ' + item.addedBy : '')));
+  } else {
+    text.appendChild(make('div', 'itemNote', item.from || ''));
+  }
+  row.appendChild(text);
+  const sgd = make('div', 'itemAmount', wholeNumberText(item.sgd, 'SGD'));
+  if (item.original) sgd.appendChild(make('div', 'itemOriginal', wholeNumberText(item.original.amount, item.original.currency) + ' ' + item.original.currency));
+  row.appendChild(sgd);
+  row.appendChild(make('div', 'itemAmount', item.inr === null ? '' : wholeNumberText(item.inr, 'INR')));
+  return row;
+}
+
+/** ‹ Back · 21–40 of 45 · Next › */
+function drawHistoryItemsPager(rows, pages) {
+  const count = rows.filter(function (row) { return row.item; }).length;
+  const page = historyItemsState.page;
+  const pager = $('itemsPager');
+  const back = makeButton('‹ Back', 'secondary small', function () { moveHistoryItemsPage(-1); });
+  back.disabled = page === 0;
+  const next = makeButton('Next ›', 'secondary small', function () { moveHistoryItemsPage(1); });
+  next.disabled = page === pages - 1;
+  pager.appendChild(back);
+  pager.appendChild(make('span', 'tip', (page * HISTORY_ITEMS_PER_PAGE + 1) + '–' + Math.min(count, (page + 1) * HISTORY_ITEMS_PER_PAGE) + ' of ' + count));
+  pager.appendChild(next);
+}
+
+/** '2026-12-01' -> '1 Dec'. */
+function historyDayText(date) {
+  const parts = String(date).split('-');
+  if (parts.length !== 3) return String(date);
+  return Number(parts[2]) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(parts[1]) - 1];
+}
+
+/** A category's short label from the History answer ('EatOut' -> 'Eat out'). */
+function historyCategoryLabel(name) {
+  const found = historyState.answer.categories.filter(function (category) { return category.name === name; })[0];
+  return found ? found.label : name;
 }
 
 // ---------------------------------------------------------------------------
@@ -1704,6 +1887,7 @@ function startPage() {
   $('tabSettings').addEventListener('click', function () { showTab('settings'); });
   $('historyEarlier').addEventListener('click', addEarlierHistoryMonth);
   $('monthCancel').addEventListener('click', closeMonthPicker);
+  $('itemsClose').addEventListener('click', closeHistoryItems);
   $('dayBack').addEventListener('click', function () { loadDay(shiftDay(entriesState.day, -1)); });
   $('dayNext').addEventListener('click', function () { loadDay(shiftDay(entriesState.day, 1)); });
   $('dayToday').addEventListener('click', function () { loadDay(todayInput()); });

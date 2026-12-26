@@ -32,7 +32,7 @@
   <title>Expenses</title>
   <!-- ?v=… : change PAGE_VERSION here (all three places) on every publish, so Safari never mixes an old copy of
        one file with a new copy of another (that left Siri's page blank - owner, 21-Dec-2026). -->
-  <link rel="stylesheet" href="app.css?v=next-2026-12-26a">
+  <link rel="stylesheet" href="app.css?v=next-2026-12-26b">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -133,6 +133,21 @@
       </div>
     </div>
 
+    <!-- The list behind one History amount (MVP1.2 Step 5): tap a cell or a Total. -->
+    <div id="itemsPopup" class="popupBack hidden">
+      <div class="popup itemsPopup">
+        <h3 id="itemsTitle"></h3>
+        <div id="itemsTotal" class="itemsTotal"></div>
+        <div id="itemsNote" class="tip hidden"></div>
+        <div id="itemsLoading" class="loadingNote">Loading…</div>
+        <div id="itemsList" class="itemsList"></div>
+        <div id="itemsPager" class="itemsPager"></div>
+        <div class="inputButtons">
+          <button id="itemsClose" class="secondary" type="button">Close</button>
+        </div>
+      </div>
+    </div>
+
     <!-- ⚙ Settings tab (Steps 8.2/8.3). More settings can be added as new sections. -->
     <div id="settingsView" class="view hidden">
       <section class="setting">
@@ -205,7 +220,7 @@
     </nav>
   </div>
 
-  <script src="config.js?v=next-2026-12-26a"></script>
-  <script src="app.js?v=next-2026-12-26a"></script>
+  <script src="config.js?v=next-2026-12-26b"></script>
+  <script src="app.js?v=next-2026-12-26b"></script>
 </body>
 </html>
