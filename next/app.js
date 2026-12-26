@@ -1395,13 +1395,26 @@ function historyColour(spent, budget) {
   return spent > budget ? 'over' : 'under';
 }
 
-/** The categories with a budget or spending in at least one shown month, in Track order. */
+/**
+ * The categories with a budget or spending in at least one shown month, in the order of the rows (owner, 26-Dec-2026):
+ * first those with spending in EVERY shown month, then those with spending in some, last those with none (only a
+ * budget); Track order inside each group. "Spending" = the number shown is not 0 (a refund counts).
+ */
 function historyVisibleCategories() {
-  return historyState.answer.categories.filter(function (category) {
+  const visible = historyState.answer.categories.filter(function (category) {
     return historyState.months.some(function (month) {
       return historySpent(month, category.name) !== 0 || historyBudget(month, category.name) !== null;
     });
   });
+  const group = function (category) {
+    const monthsSpent = historyState.months.filter(function (month) { return roundUpWhole(historySpent(month, category.name)) !== 0; }).length;
+    if (monthsSpent === historyState.months.length) return 0;
+    return monthsSpent > 0 ? 1 : 2;
+  };
+  return visible
+    .map(function (category, index) { return { category: category, group: group(category), index: index }; })
+    .sort(function (a, b) { return (a.group - b.group) || (a.index - b.index); })
+    .map(function (entry) { return entry.category; });
 }
 
 // ----- Drawing -----
