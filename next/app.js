@@ -1263,8 +1263,9 @@ function setUpNotePopup() {
 
 // ---------------------------------------------------------------------------
 // 📊 History tab - MVP1.2 Step 4 (owner, 25/26-Dec-2026). Spent and budget per category, months side by side.
-//   - Opens on the previous month and this month (oldest left). The last numbers are kept on the phone (Step 6). Tap a month name to pick another; [+ Earlier]
-//     adds the month before the earliest shown; × removes an added month. More than 3 months scroll sideways
+//   - Opens on this month and the previous month - the NEWEST month is the first column (owner, 26-Dec-2026), and the
+//     columns stay newest first. The last numbers are kept on the phone (Step 6). Tap a month name to pick another;
+//     [+ Earlier] adds the month before the earliest shown, as the last column; × removes an added month. More than 3 months scroll sideways
 //     with the category names fixed.
 //   - Each month has its own S$ | ₹ switch, starting in today's default currency (₹ greyed when the month has
 //     no rate). The months and currencies picked are not remembered after the app restarts.
@@ -1278,7 +1279,7 @@ function setUpNotePopup() {
 
 const historyState = {
   answer: null,     // the last getHistoryTotals answer
-  months: [],       // the months shown, oldest first: ['Nov-2026', 'Dec-2026']
+  months: [],       // the months shown, newest first: ['Dec-2026', 'Nov-2026']
   added: {},        // { 'Oct-2026': true } months added with [+ Earlier] (they get ×)
   currency: {},     // { 'Nov-2026': 'SGD' | 'INR' } chosen per month
   picking: null,    // the month whose name was tapped (the month list is open), or null
@@ -1333,7 +1334,12 @@ function showHistoryLoading(loading) {
 /** First open: the previous month and this month (just this month if it is the first one there is). */
 function openOnThisMonth(answer) {
   const at = answer.months.indexOf(answer.thisMonth);
-  historyState.months = at > 0 ? [answer.months[at - 1], answer.thisMonth] : [answer.thisMonth];
+  historyState.months = at > 0 ? [answer.thisMonth, answer.months[at - 1]] : [answer.thisMonth];
+}
+
+/** The earliest month shown: the last column. */
+function earliestShownMonth() {
+  return historyState.months[historyState.months.length - 1];
 }
 
 /** Today's default currency, from the currency history the start-up gave the phone ('SGD' until it has arrived). */
@@ -1455,8 +1461,7 @@ function drawHistory() {
     });
   });
 
-  const earliest = historyState.months[0];
-  $('historyEarlier').disabled = answer.months.indexOf(earliest) <= 0;
+  $('historyEarlier').disabled = answer.months.indexOf(earliestShownMonth()) <= 0;
 }
 
 /** A month's column heading: its name (tap = pick another month), × for an added month, and the S$ | ₹ switch. */
@@ -1490,13 +1495,13 @@ function historyCell(month, spent, budget) {
   return cell;
 }
 
-/** [+ Earlier]: adds the month before the earliest one shown. */
+/** [+ Earlier]: adds the month before the earliest one shown, as the last column. */
 function addEarlierHistoryMonth() {
   const months = historyState.answer.months;
-  const at = months.indexOf(historyState.months[0]);
+  const at = months.indexOf(earliestShownMonth());
   if (at <= 0) return;
   const month = months[at - 1];
-  historyState.months.unshift(month);
+  historyState.months.push(month);
   historyState.added[month] = true;
   drawHistory();
 }
@@ -1534,7 +1539,7 @@ function closeMonthPicker() {
   $('monthPopup').classList.add('hidden');
 }
 
-/** The picked month takes the tapped month's place; the columns stay oldest first. */
+/** The picked month takes the tapped month's place; the columns stay newest first. */
 function pickHistoryMonth(label) {
   const old = historyState.picking;
   closeMonthPicker();
@@ -1542,7 +1547,7 @@ function pickHistoryMonth(label) {
   historyState.months = historyState.months.map(function (month) { return month === old ? label : month; });
   if (historyState.added[old]) { delete historyState.added[old]; historyState.added[label] = true; }
   const order = historyState.answer.months;
-  historyState.months.sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
+  historyState.months.sort(function (a, b) { return order.indexOf(b) - order.indexOf(a); });
   drawHistory();
 }
 
